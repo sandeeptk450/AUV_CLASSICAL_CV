@@ -1,4 +1,10 @@
-# NIOT AUV ROS 2 Workspace
+# NIOT AUV ROS 2 Workspace (classical vision version)
+
+> **This copy detects objects with classical OpenCV (colour + shape) instead
+> of YOLO.** No model file, GPU or inference server is needed. The launch
+> files start `classical_vision` by default (`vision_backend:=yolo` brings
+> YOLO back). Read [CLASSICAL_VISION.md](CLASSICAL_VISION.md) for how it
+> works, how to tune the colours in the pool, and what was fixed.
 
 This repository contains the ROS 2 software for the NIOT AUV mission, vision,
 control, and simulation workflows. The main mission-planner path turns mission
@@ -12,7 +18,7 @@ available. Simulation launches bridge selected commands to Gazebo instead.
 | Package | Purpose |
 |---|---|
 | `auv_interfaces` | Custom messages, including `BinDetection`. |
-| `auv_vision` | Camera input, object detection, and bin/marker detection. |
+| `auv_vision` | Camera input, classical OpenCV object detection (default; YOLO optional), bin/marker detection, HSV tuner. |
 | `auv_mission_planner` | Mission sequencer and buoy, gate, path, dropper, torpedo, and reactive-control nodes. |
 | `auv_sim` | Gazebo worlds and integrated buoy/dropper mission simulations. |
 | `test_mission` | Independent, configurable time-based mission sequencer and thruster-command monitor. |
@@ -23,7 +29,8 @@ available. Simulation launches bridge selected commands to Gazebo instead.
 The documented ROS build environment is ROS 2 Jazzy on Ubuntu 24.04. Install
 the ROS packages required by the launch path you intend to use. For Gazebo
 Harmonic integration, install `ros-jazzy-ros-gz`. `test_mission_sim` also uses
-PyYAML and matplotlib. Vision nodes use OpenCV through `cv_bridge`; the
+PyYAML and matplotlib. Vision nodes use OpenCV through `cv_bridge`. The
+default classical detector needs only OpenCV, NumPy and PyYAML; the optional
 YOLO deployment additionally uses a separate inference container.
 
 Build all workspace packages from the repository root:
@@ -193,19 +200,23 @@ dropper details.
 
 ## Vision and mission-planner nodes
 
-For a camera/model-driven buoy mission, the ROS nodes run in separate sourced
-terminals. The YOLO inference server is separate; its Docker setup and the
-detector's TCP connection are documented in
-[docker/yolo/README.md](docker/yolo/README.md).
+For a camera-driven buoy mission, the ROS nodes run in separate sourced
+terminals. The classical detector publishes both `/vision/targets` and the
+older `/vision/detections` / `*_found` / `*_pose` topics, so it replaces
+`object_detector` here (see [CLASSICAL_VISION.md](CLASSICAL_VISION.md)).
 
 ```bash
 ros2 run auv_vision camera_publisher
 ```
 
 ```bash
-ros2 run auv_vision object_detector --ros-args \
-  -p inference_host:=127.0.0.1 -p inference_port:=8765
+ros2 run auv_vision classical_vision --ros-args -p target_buoy_color:=red
 ```
+
+To use YOLO instead, start the inference server described in
+[docker/yolo/README.md](docker/yolo/README.md) and run
+`ros2 run auv_vision object_detector --ros-args -p inference_host:=127.0.0.1 -p inference_port:=8765`
+in place of `classical_vision`.
 
 ```bash
 ros2 run auv_mission_planner reactive_control_layer

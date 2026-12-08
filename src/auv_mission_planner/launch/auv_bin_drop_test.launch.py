@@ -11,6 +11,10 @@ def generate_launch_description():
     pkg_share = get_package_share_directory("auv_mission_planner")
 
     pi_ip = DeclareLaunchArgument("pi_ip", default_value="192.168.10.2")
+    vision_backend = DeclareLaunchArgument(
+        "vision_backend", default_value="classical", description="classical or yolo"
+    )
+    bin_marker = DeclareLaunchArgument("bin_marker", default_value="X")
     yolo_model_path = DeclareLaunchArgument("yolo_model_path", default_value="best.pt")
     skip_transit = DeclareLaunchArgument(
         "skip_transit",
@@ -24,10 +28,14 @@ def generate_launch_description():
             "objective_id": "marker_bin_drop",
             "skip_transit": LaunchConfiguration("skip_transit"),
             "pi_ip": LaunchConfiguration("pi_ip"),
+            "vision_backend": LaunchConfiguration("vision_backend"),
+            "bin_marker": LaunchConfiguration("bin_marker"),
             "yolo_model_path": LaunchConfiguration("yolo_model_path"),
             "launch_vision": "true",
             "launch_bin_detection": "false",
         }.items(),
     )
 
-    return LaunchDescription([pi_ip, yolo_model_path, skip_transit, task_test])
+    return LaunchDescription(
+        [pi_ip, vision_backend, bin_marker, yolo_model_path, skip_transit, task_test]
+    )

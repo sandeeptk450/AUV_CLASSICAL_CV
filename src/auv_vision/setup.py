@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import find_packages, setup
 
 package_name = 'auv_vision'
@@ -10,6 +12,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/config', glob('config/*.yaml')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -29,6 +32,8 @@ setup(
             'torpedo_detection = auv_vision.torpedo_detection_node:main',
             'object_detector = auv_vision.object_detector:main',
             'classical_vision = auv_vision.classical_vision_node:main',
+            'classical_vision_offline = auv_vision.classical_vision_offline:main',
+            'hsv_tuner = auv_vision.hsv_tuner:main',
             'yolo_vision = auv_vision.yolo_vision_node:main',
             'inference_client = auv_vision.inference_client:main',
         ],

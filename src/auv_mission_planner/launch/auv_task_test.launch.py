@@ -26,6 +26,11 @@ def generate_launch_description():
         description="Skip TransitToPose and start directly with Acquire/Servo/Payload",
     )
     pi_ip = DeclareLaunchArgument("pi_ip", default_value="192.168.10.2")
+    vision_backend = DeclareLaunchArgument(
+        "vision_backend", default_value="classical", description="classical or yolo"
+    )
+    target_buoy_color = DeclareLaunchArgument("target_buoy_color", default_value="red")
+    bin_marker = DeclareLaunchArgument("bin_marker", default_value="X")
     yolo_model_path = DeclareLaunchArgument("yolo_model_path", default_value="best.pt")
     launch_vision = DeclareLaunchArgument("launch_vision", default_value="true")
     launch_bin_detection = DeclareLaunchArgument("launch_bin_detection", default_value="false")
@@ -35,6 +40,9 @@ def generate_launch_description():
         launch_arguments={
             "mission_config": LaunchConfiguration("mission_config"),
             "pi_ip": LaunchConfiguration("pi_ip"),
+            "vision_backend": LaunchConfiguration("vision_backend"),
+            "target_buoy_color": LaunchConfiguration("target_buoy_color"),
+            "bin_marker": LaunchConfiguration("bin_marker"),
             "yolo_model_path": LaunchConfiguration("yolo_model_path"),
             "launch_vision": LaunchConfiguration("launch_vision"),
             "launch_bin_detection": LaunchConfiguration("launch_bin_detection"),
@@ -61,6 +69,9 @@ def generate_launch_description():
             objective_id,
             skip_transit,
             pi_ip,
+            vision_backend,
+            target_buoy_color,
+            bin_marker,
             yolo_model_path,
             launch_vision,
             launch_bin_detection,

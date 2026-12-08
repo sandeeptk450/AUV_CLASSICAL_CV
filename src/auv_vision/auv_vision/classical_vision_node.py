@@ -1,206 +1,240 @@
-"""Pure classical-CV (OpenCV) node publishing TargetDetectionArray on /vision/targets.
+"""ROS 2 node: classical OpenCV vision for the AUV (no YOLO, no GPU).
 
-Replaces the YOLO inference client/server with zero external network/GPU server
-dependencies. Uses existing classical detectors for bin and torpedo_target, plus
-HSV contour detectors for buoy, gate, and orange path markers.
+It is a drop-in replacement for ``yolo_vision`` (and for the older
+``object_detector``): the mission planner, guidance and task nodes do not
+need any change.
+
+Subscribes
+    image_topic (default /camera/image_raw)      sensor_msgs/Image
+    /mission/target_buoy_color                   std_msgs/String  red|yellow|green
+    /vision/bin_marker                           std_msgs/String  X|O
+
+Publishes
+    /vision/targets       auv_interfaces/TargetDetectionArray  (BT planner + guidance)
+    /vision/debug_image   sensor_msgs/Image                    (boxes drawn on the frame)
+    /vision/path_angle    std_msgs/Float32  path angle in rad, + = path turns left
+
+    When publish_legacy_topics is true, also the topics of object_detector:
+    /vision/detections (JSON String), /vision/<marker|gate|bin|target|torpedo>_found
+    (Bool), /vision/marker_pose (Vector3: norm_x, norm_y, path angle) and
+    /vision/<gate|bin|target|torpedo>_pose (Float32MultiArray: norm_x, norm_y, range).
+
+All colours and shape limits live in config/classical_vision.yaml.
 """
+
+import json
+import math
+import os
+import time
+
 import cv2
-import numpy as np
 import rclpy
 from cv_bridge import CvBridge, CvBridgeError
 from geometry_msgs.msg import Vector3
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
+from std_msgs.msg import Bool, Float32, Float32MultiArray, String
 
 from auv_interfaces.msg import TargetDetection, TargetDetectionArray
-from auv_vision.bin_detection import estimate_bin_detection
-from auv_vision.torpedo_detection import detect_torpedo_target
+from auv_vision.classical_config import load_config
+from auv_vision.classical_detectors import ClassicalDetector, annotate
+
+LEGACY_TOPICS = ('marker', 'gate', 'bin', 'target', 'torpedo')
+
+
+def default_config_path():
+    """Return the installed classical_vision.yaml, or '' if not installed."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        share = get_package_share_directory('auv_vision')
+    except Exception:  # not installed with colcon (e.g. offline tests)
+        return ''
+    path = os.path.join(share, 'config', 'classical_vision.yaml')
+    return path if os.path.isfile(path) else ''
 
 
 class ClassicalVisionNode(Node):
-    """Publish /vision/targets and /vision/debug_image using pure OpenCV."""
+    """Run ClassicalDetector on every camera frame and publish the results."""
 
-    def __init__(self) -> None:
-        super().__init__("classical_vision_node")
+    def __init__(self):
+        """Read parameters, load the YAML config and set up topics."""
+        super().__init__('classical_vision_node')
+        self.declare_parameter('config_file', '')
+        self.declare_parameter('image_topic', '/camera/image_raw')
+        self.declare_parameter('target_buoy_color', '')   # '' = value in the YAML
+        self.declare_parameter('target_marker', '')       # '' = value in the YAML
+        self.declare_parameter('publish_debug_image', True)
+        self.declare_parameter('publish_legacy_topics', True)
+        self.declare_parameter('max_rate_hz', 0.0)        # 0 = every frame
 
-        self.declare_parameter("image_topic", "/camera/image_raw")
-        self.declare_parameter("bin_width_m", 0.30)
-        self.declare_parameter("fx", 620.5)
-        self.declare_parameter("target_marker", "X")
-        self.declare_parameter("torpedo_width_m", 1.8)
-        self.declare_parameter("horizontal_fov", 1.2)
-        self.declare_parameter("min_contour_area_px", 500.0)
+        config_file = str(self.get_parameter('config_file').value).strip()
+        config_file = config_file or default_config_path()
+        self.detector = ClassicalDetector(load_config(config_file or None))
+        self.cfg = self.detector.cfg
+        names = self.cfg['class_names']
 
-        self._bin_width = float(self.get_parameter("bin_width_m").value)
-        self._fx = float(self.get_parameter("fx").value)
-        self._target_marker = str(self.get_parameter("target_marker").value).strip().upper()
-        self._torpedo_width = float(self.get_parameter("torpedo_width_m").value)
-        self._hfov = float(self.get_parameter("horizontal_fov").value)
-        self._min_area = float(self.get_parameter("min_contour_area_px").value)
+        color = str(self.get_parameter('target_buoy_color').value).strip()
+        if color:
+            self.detector.set_target_buoy_color(color)
+        marker = str(self.get_parameter('target_marker').value).strip()
+        if marker:
+            self.detector.set_target_marker(marker)
+
+        self._debug = bool(self.get_parameter('publish_debug_image').value)
+        self._legacy = bool(self.get_parameter('publish_legacy_topics').value)
+        rate = float(self.get_parameter('max_rate_hz').value)
+        self._min_period = 1.0 / rate if rate > 0 else 0.0
+        self._last_run = None
+        self._fps = 0.0
 
         self._bridge = CvBridge()
-        self._targets_pub = self.create_publisher(TargetDetectionArray, "/vision/targets", 10)
-        self._debug_pub = self.create_publisher(Image, "/vision/debug_image", 10)
+        self._targets_pub = self.create_publisher(TargetDetectionArray, '/vision/targets', 10)
+        self._debug_pub = self.create_publisher(Image, '/vision/debug_image', 10)
+        self._path_angle_pub = self.create_publisher(Float32, '/vision/path_angle', 10)
 
-        self.create_subscription(
-            Image,
-            str(self.get_parameter("image_topic").value),
-            self._image_cb,
-            qos_profile_sensor_data,
-        )
-        self.get_logger().info("Classical CV node active (no YOLO server required).")
+        self._legacy_names = {
+            'marker': names['path'], 'gate': names['gate'], 'bin': names['bin'],
+            'target': names['buoy'], 'torpedo': names['torpedo'],
+        }
+        if self._legacy:
+            self._json_pub = self.create_publisher(String, '/vision/detections', 10)
+            self._found_pubs = {key: self.create_publisher(Bool, f'/vision/{key}_found', 10)
+                                for key in LEGACY_TOPICS}
+            self._pose_pubs = {
+                key: self.create_publisher(Vector3 if key == 'marker' else Float32MultiArray,
+                                           f'/vision/{key}_pose', 10)
+                for key in LEGACY_TOPICS}
 
-    def _make_det(
-        self,
-        class_name: str,
-        conf: float,
-        u: float,
-        v: float,
-        area_px: float,
-        w: int,
-        h: int,
-        range_m: float = 0.0,
-    ) -> TargetDetection:
-        det = TargetDetection()
-        det.class_name = class_name
-        det.confidence = float(conf)
-        det.center_u_px = float(u)
-        det.center_v_px = float(v)
-        det.err_u_px = float(u - w / 2.0)
-        det.err_v_px = float(v - h / 2.0)
-        det.area_px = float(area_px)
-        det.relative_offset_body = Vector3(x=float(range_m), y=0.0, z=0.0)
-        return det
+        self.create_subscription(Image, str(self.get_parameter('image_topic').value),
+                                 self._image_cb, qos_profile_sensor_data)
+        self.create_subscription(String, '/mission/target_buoy_color', self._buoy_color_cb, 10)
+        self.create_subscription(String, '/vision/bin_marker', self._bin_marker_cb, 10)
 
-    def _detect_hsv_largest(
-        self,
-        hsv: np.ndarray,
-        ranges,
-        min_area: float,
-        min_aspect: float = 0.2,
-        max_aspect: float = 5.0,
-    ):
-        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
-        for lo, hi in ranges:
-            mask |= cv2.inRange(hsv, np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
+        self.get_logger().info(
+            f"Classical CV vision ready (config: {config_file or 'built-in defaults'}, "
+            f'buoy colour: {self.detector.target_buoy_color}, '
+            f"bin marker: {self.detector.target_marker or 'any'})")
 
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-
-        cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        best = None
-        best_area = 0.0
-        for c in cnts:
-            area = float(cv2.contourArea(c))
-            if area < min_area:
-                continue
-            x, y, bw, bh = cv2.boundingRect(c)
-            if bh <= 0 or bw <= 0:
-                continue
-            ar = bw / float(bh)
-            if not (min_aspect <= ar <= max_aspect):
-                continue
-            if area > best_area:
-                best_area = area
-                best = (x, y, bw, bh, area)
-        return best
-
-    def _image_cb(self, msg: Image) -> None:
+    # ------------------------------------------------------------ inputs --
+    def _buoy_color_cb(self, msg):
         try:
-            frame = self._bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            self.detector.set_target_buoy_color(msg.data)
+            self.get_logger().info(f'Target buoy colour is now {self.detector.target_buoy_color}')
+        except ValueError as exc:
+            self.get_logger().warning(str(exc))
+
+    def _bin_marker_cb(self, msg):
+        try:
+            self.detector.set_target_marker(msg.data)
+            marker = self.detector.target_marker or 'any'
+            self.get_logger().info(f'Target bin marker is now {marker}')
+        except ValueError as exc:
+            self.get_logger().warning(str(exc))
+
+    def _image_cb(self, msg):
+        now = time.monotonic()
+        if self._min_period and self._last_run is not None and (
+                now - self._last_run) < self._min_period:
+            return
+        if self._last_run is not None and now > self._last_run:
+            fps = 1.0 / (now - self._last_run)
+            self._fps = fps if self._fps == 0 else 0.9 * self._fps + 0.1 * fps
+        self._last_run = now
+
+        try:
+            frame = self._bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
         except (CvBridgeError, cv2.error) as exc:
-            self.get_logger().error(f"cv_bridge conversion failed: {exc}")
+            self.get_logger().error(f'cv_bridge conversion failed: {exc}')
+            return
+        try:
+            detections = self.detector.process(frame)
+        except Exception as exc:  # never let one bad frame kill the node
+            self.get_logger().error(f'classical detector failed on a frame: {exc}',
+                                    throttle_duration_sec=2.0)
             return
 
-        h, w = frame.shape[:2]
-        debug = frame.copy()
+        height, width = frame.shape[:2]
+        header = msg.header
+        if header.stamp.sec == 0 and header.stamp.nanosec == 0:
+            header.stamp = self.get_clock().now().to_msg()
+        self._targets_pub.publish(self.to_target_array(detections, header, width, height))
 
+        path = next((d for d in detections if d.class_name == self.cfg['class_names']['path']),
+                    None)
+        if path is not None:
+            self._path_angle_pub.publish(Float32(data=float(path.angle_rad)))
+        if self._legacy:
+            self._publish_legacy(detections, header, width, height)
+        if self._debug:
+            try:
+                debug = self._bridge.cv2_to_imgmsg(annotate(frame, detections, self._fps),
+                                                   encoding='bgr8')
+                debug.header = header
+                self._debug_pub.publish(debug)
+            except (CvBridgeError, cv2.error):
+                pass
+
+    # ----------------------------------------------------------- outputs --
+    def to_target_array(self, detections, header, width, height):
+        """Build the TargetDetectionArray used by the planner and guidance."""
+        fx = float(self.cfg['fx_px'])
         out = TargetDetectionArray()
-        out.header = msg.header
-        if out.header.stamp.sec == 0 and out.header.stamp.nanosec == 0:
-            out.header.stamp = self.get_clock().now().to_msg()
-        out.image_width = int(w)
-        out.image_height = int(h)
+        out.header = header
+        out.image_width = int(width)
+        out.image_height = int(height)
+        for det in detections:
+            u, v = det.center
+            item = TargetDetection()
+            item.class_name = det.class_name
+            item.confidence = float(det.confidence)
+            item.center_u_px = float(u)
+            item.center_v_px = float(v)
+            item.err_u_px = float(u - width / 2.0)
+            item.err_v_px = float(v - height / 2.0)
+            item.area_px = float(det.area)
+            if det.range_m > 0 and fx > 0:
+                # same body convention as object_detector: x forward,
+                # y = -(camera X), z = -(camera Y)
+                item.relative_offset_body = Vector3(
+                    x=float(det.range_m),
+                    y=float(-(u - width / 2.0) * det.range_m / fx),
+                    z=float(-(v - height / 2.0) * det.range_m / fx))
+            else:
+                item.relative_offset_body = Vector3()
+            out.detections.append(item)
+        return out
 
-        # 1. Classical Bin Detection
-        try:
-            bin_meas = estimate_bin_detection(
-                frame, self._bin_width, self._fx, target_marker=self._target_marker
-            )
-            if bin_meas is not None and bin_meas.get("detected"):
-                u = (float(bin_meas["x"]) * 0.5 + 0.5) * w
-                v = (float(bin_meas["y"]) * 0.5 + 0.5) * h
-                conf = float(bin_meas.get("confidence", 0.8))
-                rng = float(bin_meas.get("z", 0.0))
-                out.detections.append(self._make_det("bin", conf, u, v, 20000.0, w, h, rng))
-                cv2.circle(debug, (int(u), int(v)), 10, (255, 255, 0), 2)
-                cv2.putText(debug, f"bin {conf:.2f}", (int(u) + 8, int(v)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 2)
-        except Exception:
-            pass
+    def _publish_legacy(self, detections, header, width, height):
+        stamp = header.stamp.sec + header.stamp.nanosec / 1e9
+        boxes = [{
+            'x1': float(d.bbox[0]), 'y1': float(d.bbox[1]),
+            'x2': float(d.bbox[0] + d.bbox[2]), 'y2': float(d.bbox[1] + d.bbox[3]),
+            'confidence': float(d.confidence), 'class_id': -1,
+            'class_name': d.class_name, 'track_id': None,
+        } for d in detections]
+        self._json_pub.publish(String(data=json.dumps({
+            'stamp': stamp, 'frame_width': int(width), 'frame_height': int(height),
+            'detections': boxes})))
 
-        # 2. Classical Torpedo Detection
-        try:
-            torp = detect_torpedo_target(
-                frame, target_width_m=self._torpedo_width, horizontal_fov=self._hfov
-            )
-            if torp is not None:
-                u = (float(torp["x"]) * 0.5 + 0.5) * w
-                v = (float(torp["y"]) * 0.5 + 0.5) * h
-                rng = float(torp.get("range", 0.0))
-                out.detections.append(self._make_det("torpedo_target", 0.85, u, v, 16000.0, w, h, rng))
-                cv2.circle(debug, (int(u), int(v)), 10, (0, 0, 255), 2)
-                cv2.putText(debug, "torpedo", (int(u) + 8, int(v)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-        except Exception:
-            pass
-
-        # 3. Classical HSV Contour Detectors (buoy, gate, path)
-        blur = cv2.GaussianBlur(frame, (5, 5), 0)
-        hsv = cv2.cvtColor(blur, cv2.COLOR_BGR2HSV)
-
-        # Red/Yellow/Green buoy
-        buoy_box = self._detect_hsv_largest(
-            hsv,
-            [([0, 90, 70], [12, 255, 255]), ([165, 90, 70], [180, 255, 255]), ([20, 90, 70], [35, 255, 255])],
-            self._min_area,
-            min_aspect=0.4,
-            max_aspect=2.2,
-        )
-        if buoy_box is not None:
-            bx, by, bw, bh, area = buoy_box
-            u, v = bx + bw / 2.0, by + bh / 2.0
-            out.detections.append(self._make_det("buoy", 0.75, u, v, area, w, h))
-            cv2.rectangle(debug, (bx, by), (bx + bw, by + bh), (0, 255, 255), 2)
-            cv2.putText(debug, "buoy", (bx, max(15, by - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
-
-        # Orange gate / path marker
-        orange_box = self._detect_hsv_largest(
-            hsv,
-            [([5, 100, 80], [22, 255, 255])],
-            self._min_area,
-            min_aspect=0.15,
-            max_aspect=6.0,
-        )
-        if orange_box is not None:
-            ox, oy, ow, oh, area = orange_box
-            u, v = ox + ow / 2.0, oy + oh / 2.0
-            out.detections.append(self._make_det("gate", 0.70, u, v, area, w, h))
-            out.detections.append(self._make_det("path", 0.70, u, v, area, w, h))
-            cv2.rectangle(debug, (ox, oy), (ox + ow, oy + oh), (0, 165, 255), 2)
-            cv2.putText(debug, "gate/path", (ox, max(15, oy - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 165, 255), 2)
-
-        self._targets_pub.publish(out)
-
-        try:
-            dbg_msg = self._bridge.cv2_to_imgmsg(debug, encoding="bgr8")
-            dbg_msg.header = msg.header
-            self._debug_pub.publish(dbg_msg)
-        except (CvBridgeError, cv2.error):
-            pass
+        by_name = {d.class_name: d for d in detections}
+        for key in LEGACY_TOPICS:
+            det = by_name.get(self._legacy_names[key])
+            self._found_pubs[key].publish(Bool(data=det is not None))
+            if det is None:
+                continue
+            norm_x = (det.center[0] - width / 2.0) / (width / 2.0)
+            norm_y = (det.center[1] - height / 2.0) / (height / 2.0)
+            if key == 'marker':
+                angle = det.angle_rad if math.isfinite(det.angle_rad) else 0.0
+                self._pose_pubs[key].publish(Vector3(x=norm_x, y=norm_y, z=float(angle)))
+            else:
+                self._pose_pubs[key].publish(
+                    Float32MultiArray(data=[float(norm_x), float(norm_y), float(det.range_m)]))
 
 
-def main(args=None) -> None:
+def main(args=None):
+    """Start the node."""
     rclpy.init(args=args)
     node = ClassicalVisionNode()
     try:
@@ -213,5 +247,5 @@ def main(args=None) -> None:
             rclpy.shutdown()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

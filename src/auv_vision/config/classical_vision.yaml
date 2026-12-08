@@ -1,0 +1,97 @@
+# Classical (OpenCV) vision settings for the REAL pool.
+#
+# Used by:  ros2 run auv_vision classical_vision            (ROS node)
+#           ros2 run auv_vision hsv_tuner <video|image|0>   (tuning tool)
+#           ros2 run auv_vision classical_vision_offline    (test on recordings)
+#
+# HSV in OpenCV: H = 0..179, S = 0..255, V = 0..255.
+# Red wraps around H = 0, so it has two ranges (near 0 and near 179).
+#
+# The colours below are starting values. Record the camera in the pool,
+# open the video with hsv_tuner and adjust each range until only the
+# object is white in the mask. Underwater, red goes dark/brown and yellow
+# can look green, so tuning on real footage is a must.
+classical_vision:
+  process_width: 640        # frames are shrunk to this width first (0 = keep size)
+  fx_px: 620.5              # focal length in px at the camera's real resolution
+  min_blob_area_px: 150     # smaller colour blobs are ignored
+  morph_kernel: 5           # size of the open/close clean-up of each mask
+
+  preprocess:
+    white_balance: false    # gray-world white balance. If you turn this on,
+    white_balance_max_gain: 3.0   # re-tune every HSV range with it on.
+    clahe: false            # local contrast boost
+    clahe_clip_limit: 2.0
+    blur_kernel: 5
+
+  class_names:              # names published in TargetDetection.class_name
+    buoy: buoy              # the planner's BUOY objective uses "buoy"
+    gate: gate
+    path: orange_path
+    bin: bin
+    bin_other: bin_other_marker   # a bin with the WRONG marker
+    torpedo: torpedo_target
+
+  tracking:
+    min_hits: 2             # seen in 2 of the last 3 frames before publishing
+    window: 3
+    smoothing: 0.4          # 0 = raw values, closer to 1 = smoother but slower
+
+  buoy:
+    enabled: true
+    target_color: red       # published as plain "buoy" (can change at run time
+                            # on /mission/target_buoy_color)
+    publish_color_classes: true   # also publish red_buoy / yellow_buoy / green_buoy
+    real_diameter_m: 0.20   # for the range estimate
+    min_circularity: 0.70   # 1.0 = perfect circle
+    min_circle_fill: 0.70   # blob area / smallest circle around it (a square is 0.64)
+    min_pixel_fill: 0.70    # coloured pixels inside the outline (rings fail this)
+    max_aspect: 1.5
+    colors:
+      red:
+        - {lo: [0, 110, 60], hi: [6, 255, 255]}
+        - {lo: [168, 110, 60], hi: [179, 255, 255]}
+      yellow:                 # underwater, yellow drifts towards green
+        - {lo: [21, 100, 90], hi: [38, 255, 255]}
+      green:
+        - {lo: [42, 80, 50], hi: [85, 255, 255]}
+
+  gate:
+    enabled: true
+    colors:                 # SET THIS TO THE REAL GATE COLOUR (orange by default)
+      - {lo: [8, 120, 70], hi: [20, 255, 255]}
+    real_width_m: 0.0       # outer width of the gate; 0 = unknown (no range)
+    post_min_elongation: 3.0      # a post is at least 3x taller than wide
+    post_max_tilt_deg: 20.0       # and close to vertical
+    pair_max_height_ratio: 1.8    # the two posts have similar height
+    pair_min_vertical_overlap: 0.5
+    pair_min_spacing: 0.3         # post spacing / post height
+    pair_max_spacing: 4.0
+    frame_max_pixel_fill: 0.5     # a whole gate frame is mostly empty inside
+    frame_min_side_cover: 0.6     # and both sides are filled for 60% of its height
+
+  path:
+    enabled: true
+    colors:
+      - {lo: [8, 120, 70], hi: [20, 255, 255]}
+    min_elongation: 2.0     # long side / short side
+    min_rect_fill: 0.35
+
+  torpedo:
+    enabled: true
+    colors:
+      - {lo: [0, 100, 50], hi: [8, 255, 255]}
+      - {lo: [165, 100, 50], hi: [179, 255, 255]}
+    real_width_m: 1.8
+    min_area_px: 1500       # the board is big; small blobs are not boards
+    min_extent: 0.55        # blob area / bounding box area (rectangle ~ 1.0)
+    min_solidity: 0.80
+    require_hole: false     # true = only accept a board whose cut-out is visible
+    min_hole_ratio: 0.04    # hole area / board area
+
+  bin:
+    enabled: true
+    real_width_m: 0.30
+    target_marker: X        # X, O or "" for any (can change on /vision/bin_marker)
+    require_marker: false   # true if pool walls/lights get seen as white bins
+    no_marker_confidence: 0.60

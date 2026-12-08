@@ -22,7 +22,10 @@ def detect_bins(img):
     s, v = hsv[..., 1], hsv[..., 2]
     low_sat = s < 70
     if low_sat.sum() < 100:
-        return None, None
+        # Return an empty list (not a tuple): callers loop over the result,
+        # and "for hull, mask in (None, None)" crashed on frames with almost
+        # no white/grey pixels.
+        return []
     t, _ = cv2.threshold(v[low_sat].reshape(-1, 1), 0, 255,
                          cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     brightness_threshold = max(int(t * 0.55), 65)

@@ -1,0 +1,40 @@
+# Classical vision settings for the Gazebo world auv_sim/worlds/competition_course.sdf.
+#
+# Only the values that differ from classical_vision.yaml (the pool file)
+# are listed; everything else comes from the built-in defaults.
+#
+# Run it on the simulated front camera, for example:
+#   ros2 run auv_vision classical_vision --ros-args \
+#     -p config_file:=$(ros2 pkg prefix auv_vision)/share/auv_vision/config/classical_vision_sim.yaml \
+#     -p image_topic:=/competition/front/image
+classical_vision:
+  fx_px: 253.9              # front camera: 640 px wide, horizontal FOV 1.8 rad
+
+  buoy:
+    real_diameter_m: 0.44   # sphere radius 0.22 m
+    colors:
+      red:
+        - {lo: [0, 110, 60], hi: [4, 255, 255]}
+        - {lo: [170, 110, 60], hi: [179, 255, 255]}
+      yellow:
+        - {lo: [22, 100, 90], hi: [35, 255, 255]}
+      green:
+        - {lo: [45, 80, 50], hi: [80, 255, 255]}
+
+  gate:                     # the l_gate model is magenta
+    colors:
+      - {lo: [135, 90, 50], hi: [168, 255, 255]}
+    real_width_m: 1.22
+
+  path:                     # orange_path model
+    colors:
+      - {lo: [5, 120, 70], hi: [20, 255, 255]}
+
+  torpedo:                  # torpedo_heart_target: a green hollow frame
+    colors:
+      - {lo: [45, 80, 50], hi: [80, 255, 255]}
+    real_width_m: 1.16
+    require_hole: true      # the frame is hollow; this keeps green buoys out
+
+  bin:
+    real_width_m: 0.62
