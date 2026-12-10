@@ -71,6 +71,8 @@ DEFAULT_CONFIG = {
         'min_circularity': 0.70,
         # blob area / area of the smallest circle around it
         'min_circle_fill': 0.70,
+        # average saturation of the blob's coloured pixels (0 = no check)
+        'min_mean_saturation': 0,
         # coloured pixels / blob area (rejects rings such as the "O" marker)
         'min_pixel_fill': 0.70,
         'max_aspect': 1.5,
@@ -84,7 +86,10 @@ DEFAULT_CONFIG = {
     },
     'gate': {
         'enabled': True,
-        'colors': [_rng((8, 120, 70), (20, 255, 255))],
+        # S lo 150 / V lo 100: vivid orange only, not wood, skin or cardboard
+        'colors': [_rng((8, 150, 100), (20, 255, 255))],
+        # average saturation of the blob must be at least this (wood ~150-165)
+        'min_mean_saturation': 170,
         # Outer width of the gate. 0 = unknown, no range estimate.
         'real_width_m': 0.0,
         # A post is a tall thin solid blob standing close to vertical.
@@ -102,7 +107,10 @@ DEFAULT_CONFIG = {
     },
     'path': {
         'enabled': True,
-        'colors': [_rng((8, 120, 70), (20, 255, 255))],
+        'colors': [_rng((8, 150, 100), (20, 255, 255))],
+        'min_mean_saturation': 170,
+        # a blob covering more than 40% of the frame is a table/wall/floor
+        'max_area_fraction': 0.4,
         'min_elongation': 2.0,
         # blob area / area of its rotated bounding box (a strip is solid)
         'min_rect_fill': 0.35,
@@ -125,9 +133,15 @@ DEFAULT_CONFIG = {
         'real_width_m': 0.30,
         # X or O. Empty = accept any bin.
         'target_marker': 'X',
-        # true = only publish a bin once its red marker can be read
-        # (use this if pool walls or lights are seen as white bins).
-        'require_marker': False,
+        # true = only publish a bin once its red X/O marker can be read.
+        # Without it, people, white walls and lights are taken for bins.
+        'require_marker': True,
+        # the marker must be vivid red (average saturation, skin is ~60-100)
+        'marker_min_saturation': 110,
+        # marker area / bin area must be in this range
+        'marker_area_ratio': [0.03, 0.7],
+        # a white region bigger than this share of the frame is a wall/floor
+        'max_area_fraction': 0.5,
         # confidence of a bin whose marker cannot be read yet (the
         # guidance ignores anything below min_detection_confidence 0.55)
         'no_marker_confidence': 0.60,

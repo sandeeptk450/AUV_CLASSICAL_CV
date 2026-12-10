@@ -38,7 +38,7 @@ torpedo board share a colour).
 | Gate | orange | two vertical posts of similar height side by side, **or** one hollow frame (posts + top bar) | `gate` |
 | Path | orange | one long solid strip; its angle is measured | `orange_path` |
 | Torpedo board | red | big, roughly rectangular, not round; a visible cut-out raises confidence | `torpedo_target` |
-| Bin | white + red X/O | Pranav's bin detector (`bin_detection.py`), reused as is | `bin` (wanted marker or unreadable), `bin_other_marker` (wrong marker) |
+| Bin | white + red X/O | Pranav's bin finder (`bin_detection.py`), then the X/O must be vivid red (not skin) and a sensible size, and the white area must be under half the frame | `bin` (wanted marker), `bin_other_marker` (wrong marker) |
 
 Order matters: the bin is found first so its red X/O is not taken for a buoy
 or torpedo board; the gate is found before the path so the gate posts are not
@@ -140,7 +140,8 @@ yellow drifts towards green, so they **must** be tuned on real footage.
    ```
 
    It prints how often each object was found, and writes `results/annotated.mp4`
-   and `results/detections.csv`.
+   and `results/detections.csv`. Add `--save-raw-every 15` to also keep every
+   15th camera frame unmarked in `results/raw/`, for tuning later.
 
 Things to set for the real course:
 
@@ -150,8 +151,15 @@ Things to set for the real course:
 * **Real sizes** (`real_diameter_m`, `real_width_m`) and `fx_px`, if you
   want the range estimates to be right. The gate width is 0 (unknown) by
   default.
-* **Bins.** The bin detector looks for white areas. If pool walls or lights
-  are seen as bins, set `bin.require_marker: true`.
+* **Bins.** A white area only counts as a bin when a vivid red X or O is
+  found on it (`bin.require_marker: true`, the default). Without this,
+  people in light clothes, walls and lights were taken for bins. If bins are
+  needed from far away before the marker can be read, set it to `false`.
+* **Orange path / gate.** Only vivid orange counts (`S lo 150`, average
+  saturation of the blob at least `min_mean_saturation: 170`), and a path blob
+  bigger than 40% of the frame is ignored. This stops wooden tables, skin and
+  cardboard being taken for a path or gate. If the real tape looks duller under
+  water, lower these with `hsv_tuner`.
 * `preprocess.white_balance` can help when red looks grey under water. It
   changes every hue, so re-tune all ranges with it on.
 

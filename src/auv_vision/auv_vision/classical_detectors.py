@@ -145,7 +145,7 @@ def _find_contours(mask, mode):
 class Blob:
     """Shape numbers for one outer contour of a mask."""
 
-    def __init__(self, contour, mask):
+    def __init__(self, contour, mask, hsv=None):
         self.contour = contour
         self.area = float(cv2.contourArea(contour))
         self.bbox = cv2.boundingRect(contour)
@@ -156,6 +156,12 @@ class Blob:
         inside = cv2.bitwise_and(mask[y:y + h, x:x + w], filled)
         # coloured pixels / area inside the outline (low for rings/frames)
         self.pixel_fill = cv2.countNonZero(inside) / max(self.area, 1.0)
+        # average saturation of the coloured pixels: real tape/paint is vivid,
+        # wood, skin and cardboard are dull (used to reject them)
+        self.mean_sat = 255.0
+        if hsv is not None and cv2.countNonZero(inside):
+            self.mean_sat = float(cv2.mean(hsv[y:y + h, x:x + w, 1], mask=inside)[0])
+        self.frame_fraction = self.area / float(mask.shape[0] * mask.shape[1])
         self.extent = self.area / max(float(w * h), 1.0)
         hull = cv2.convexHull(contour)
         hull_area = float(cv2.contourArea(hull))
@@ -179,10 +185,20 @@ class Blob:
         self.tilt_deg = math.degrees(math.atan2(abs(long_edge[0]), abs(long_edge[1]) + 1e-9))
 
 
-def find_blobs(mask, min_area):
-    """Return a Blob for every outer contour bigger than ``min_area``."""
+def find_blobs(mask, min_area, hsv=None, cfg=None):
+    """Return a Blob for every outer contour bigger than ``min_area``.
+
+    With ``cfg``, blobs that are too dull (``min_mean_saturation``) or too
+    big (``max_area_fraction`` of the frame, e.g. a table or wall right in
+    front of the camera) are dropped.
+    """
     contours, _ = _find_contours(mask, cv2.RETR_EXTERNAL)
-    return [Blob(c, mask) for c in contours if cv2.contourArea(c) >= min_area]
+    blobs = [Blob(c, mask, hsv) for c in contours if cv2.contourArea(c) >= min_area]
+    if cfg:
+        min_sat = float(cfg.get('min_mean_saturation', 0))
+        max_frac = float(cfg.get('max_area_fraction', 1.0))
+        blobs = [b for b in blobs if b.mean_sat >= min_sat and b.frame_fraction <= max_frac]
+    return blobs
 
 
 def _inside_any(point, boxes):
@@ -195,10 +211,10 @@ def _clamp01(value):
 
 
 # ------------------------------------------------------------- detectors ----
-def detect_buoy(mask, cfg, min_area, exclude_boxes=()):
+def detect_buoy(mask, cfg, min_area, exclude_boxes=(), hsv=None):
     """Return (bbox, confidence) of the biggest round solid blob, or None."""
     best = None
-    for blob in find_blobs(mask, min_area):
+    for blob in find_blobs(mask, min_area, hsv, cfg):
         x, y, w, h = blob.bbox
         if max(w, h) / max(min(w, h), 1) > float(cfg['max_aspect']):
             continue
@@ -216,7 +232,7 @@ def detect_buoy(mask, cfg, min_area, exclude_boxes=()):
     return None if best is None else best[:2]
 
 
-def detect_gate(mask, cfg, min_area):
+def detect_gate(mask, cfg, min_area, hsv=None):
     """Return (bbox, confidence, kind, member_bboxes) of the gate, or None.
 
     kind is "frame" when posts and top bar form one hollow blob, or "posts"
@@ -224,7 +240,7 @@ def detect_gate(mask, cfg, min_area):
     boxes of the blobs that make up the gate (so the path detector can skip
     exactly those blobs when gate and path have the same colour).
     """
-    blobs = find_blobs(mask, min_area)
+    blobs = find_blobs(mask, min_area, hsv, cfg)
     candidates = []
 
     # (a) one hollow frame: both sides filled, middle empty
@@ -282,7 +298,7 @@ def path_angle(contour):
     return math.atan2(-float(vx), -float(vy))
 
 
-def detect_path(mask, cfg, min_area, exclude_boxes=(), skip_bboxes=()):
+def detect_path(mask, cfg, min_area, exclude_boxes=(), skip_bboxes=(), hsv=None):
     """Return (bbox, confidence, angle_rad) of the biggest strip, or None.
 
     Blobs whose centre is inside ``exclude_boxes`` (bins) are ignored, and
@@ -290,7 +306,7 @@ def detect_path(mask, cfg, min_area, exclude_boxes=(), skip_bboxes=()):
     """
     best = None
     skip = {tuple(b) for b in skip_bboxes}
-    for blob in find_blobs(mask, min_area):
+    for blob in find_blobs(mask, min_area, hsv, cfg):
         if tuple(blob.bbox) in skip:
             continue
         if blob.elongation < float(cfg['min_elongation']):
@@ -483,7 +499,7 @@ class ClassicalDetector:
         # 2. gate
         gate_members = []
         if cfg['gate']['enabled']:
-            gate = detect_gate(mask_for(cfg['gate']['colors']), cfg['gate'], min_area)
+            gate = detect_gate(mask_for(cfg['gate']['colors']), cfg['gate'], min_area, hsv)
             if gate is not None:
                 bbox, confidence, kind, gate_members = gate
                 add(names['gate'], bbox, confidence, float(cfg['gate']['real_width_m']),
@@ -493,7 +509,7 @@ class ClassicalDetector:
         if cfg['path']['enabled']:
             same_color = cfg['path']['colors'] == cfg['gate']['colors']
             path = detect_path(mask_for(cfg['path']['colors']), cfg['path'], min_area,
-                               bin_boxes, gate_members if same_color else ())
+                               bin_boxes, gate_members if same_color else (), hsv)
             if path is not None:
                 bbox, confidence, angle = path
                 add(names['path'], bbox, confidence, angle_rad=angle)
@@ -512,7 +528,7 @@ class ClassicalDetector:
             buoy_cfg = cfg['buoy']
             diameter = float(buoy_cfg['real_diameter_m'])
             for color, ranges in buoy_cfg['colors'].items():
-                buoy = detect_buoy(mask_for(ranges), buoy_cfg, min_area, bin_boxes)
+                buoy = detect_buoy(mask_for(ranges), buoy_cfg, min_area, bin_boxes, hsv)
                 if buoy is None:
                     continue
                 bbox, confidence = buoy
@@ -530,27 +546,64 @@ class ClassicalDetector:
             target_marker=self.target_marker or None)
         if not measurement:
             return []
-        boxes = [cv2.boundingRect(c['bin_hull']) for c in measurement['bin_candidates']]
-        label = measurement['marker_label']
-        if cfg.get('require_marker') and label not in ('X', 'O'):
-            return boxes
         height, width = small.shape[:2]
-        bx, by, bw, bh = cv2.boundingRect(measurement['bin_hull'])
-        # centre on the marker when it was found (as bin_detection does)
-        u = (float(measurement['x']) * 0.5 + 0.5) * width
-        v = (float(measurement['y']) * 0.5 + 0.5) * height
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        boxes, good = [], []
+        for cand in measurement['bin_candidates']:
+            box = cv2.boundingRect(cand['bin_hull'])
+            if cand['area'] > float(cfg.get('max_area_fraction', 0.5)) * width * height:
+                continue                     # a wall or floor filling the view
+            boxes.append(box)
+            ok = self._marker_is_real(cand, hsv)
+            if not ok and cfg.get('require_marker', True):
+                continue                     # white shirt, wall, light: not a bin
+            good.append((cand, box, ok))
+        if not good:
+            return boxes
+        wanted = [g for g in good if g[2] and g[0]['marker_label'] == self.target_marker]
+        cand, (bx, by, bw, bh), marker_ok = max(
+            wanted or good, key=lambda g: (g[2], g[0]['confidence'], g[0]['area']))
+        label = cand['marker_label'] if marker_ok else 'none'
+        u, v = bx + bw / 2.0, by + bh / 2.0
+        if marker_ok:                        # centre on the marker, as bin_detection does
+            moments = cv2.moments(cand['marker_hull'])
+            if moments['m00'] > 0:
+                u, v = moments['m10'] / moments['m00'], moments['m01'] / moments['m00']
         bbox = (u - bw / 2.0, v - bh / 2.0, bw, bh)
-        marker_conf = float(measurement.get('confidence', 0.0))
-        if label in ('X', 'O'):
-            confidence = 0.70 + 0.25 * marker_conf
+        range_m = 0.0
+        if float(cfg['real_width_m']) > 0 and bw > 0:
+            range_m = fx_small * float(cfg['real_width_m']) / bw
+        if marker_ok:
+            confidence = 0.70 + 0.25 * float(cand.get('confidence', 0.0))
             wrong = self.target_marker in ('X', 'O') and label != self.target_marker
             name = names['bin_other'] if wrong else names['bin']
         else:
             confidence = float(cfg.get('no_marker_confidence', 0.60))
             name = names['bin']
-        add(name, bbox, confidence, range_m=float(measurement.get('z', 0.0)), marker=label,
-            kind='bin')
+        add(name, bbox, confidence, range_m=range_m, marker=label, kind='bin')
         return boxes
+
+    def _marker_is_real(self, cand, hsv):
+        """Check the X/O is vivid red tape of a sensible size, not skin or wood."""
+        cfg = self.cfg['bin']
+        hull = cand.get('marker_hull')
+        if cand.get('marker_label') not in ('X', 'O') or hull is None:
+            return False
+        marker_area = float(cv2.contourArea(hull))
+        ratio = marker_area / max(float(cand['area']), 1.0)
+        lo, hi = cfg.get('marker_area_ratio', [0.03, 0.7])
+        if not float(lo) <= ratio <= float(hi):
+            return False
+        filled = np.zeros(hsv.shape[:2], dtype=np.uint8)
+        cv2.drawContours(filled, [hull], -1, 255, -1)
+        hue, sat = hsv[..., 0], hsv[..., 1]
+        # red hue, ignoring white/grey bin pixels (they also have hue 0)
+        red = (((hue < 15) | (hue > 160)) & (sat > 40)).astype(np.uint8) * 255
+        ink = cv2.bitwise_and(filled, red)
+        if cv2.countNonZero(ink) == 0:
+            return False
+        mean_sat = cv2.mean(hsv[..., 1], mask=ink)[0]
+        return mean_sat >= float(cfg.get('marker_min_saturation', 110))
 
 
 # ------------------------------------------------------------- drawing ----

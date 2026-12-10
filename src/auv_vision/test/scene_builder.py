@@ -97,3 +97,35 @@ def underwater(img, strength=1.0, seed=1):
     out += rng.normal(0, 4 * strength, out.shape)
     out = np.clip(out, 0, 255).astype(np.uint8)
     return cv2.GaussianBlur(out, (5, 5), 0)
+
+
+def room(width=640, height=480):
+    """Plain indoor background: grey-beige wall over a darker floor."""
+    img = np.zeros((height, width, 3), dtype=np.uint8)
+    img[:] = (170, 180, 185)
+    img[int(height * 0.6):] = (95, 100, 105)
+    return img
+
+
+def wooden_table(img, x, y, w, h, color=(70, 120, 175), seed=2):
+    """A wooden table top (dull orange-brown) with darker grain lines."""
+    rng = np.random.RandomState(seed)
+    cv2.rectangle(img, (x, y), (x + w, y + h), color, -1)
+    for _ in range(max(3, h // 6)):
+        gy = int(rng.randint(y, y + h))
+        dark = tuple(int(c * 0.8) for c in color)
+        cv2.line(img, (x, gy), (x + w, gy + int(rng.randint(-4, 5))), dark, 1)
+    cv2.rectangle(img, (x + 10, y + h), (x + 24, y + h + 120), color, -1)       # legs
+    cv2.rectangle(img, (x + w - 24, y + h), (x + w - 10, y + h + 120), color, -1)
+    return img
+
+
+def person(img, x, y, shirt=(215, 215, 215)):
+    """A standing person: skin head, light shirt, dark trousers."""
+    skin = (140, 170, 220)
+    cv2.circle(img, (x + 45, y + 30), 28, skin, -1)
+    cv2.rectangle(img, (x, y + 60), (x + 90, y + 200), shirt, -1)
+    cv2.rectangle(img, (x - 18, y + 65), (x, y + 180), skin, -1)                # arms
+    cv2.rectangle(img, (x + 90, y + 65), (x + 108, y + 180), skin, -1)
+    cv2.rectangle(img, (x + 5, y + 200), (x + 85, y + 380), (60, 45, 40), -1)
+    return img

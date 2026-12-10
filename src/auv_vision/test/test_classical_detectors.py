@@ -180,12 +180,48 @@ def test_bin_with_the_wrong_marker_gets_another_name():
     assert 'bin' in names(img, bin={'target_marker': ''})
 
 
-def test_bin_without_readable_marker_is_low_confidence():
+def test_bin_without_readable_marker_is_ignored_by_default():
     img = sb.water()
     sb.bin_with_marker(img, 220, 150, 180, marker='none')
-    found = detect(img)
+    assert 'bin' not in names(img)
+    found = detect(img, bin={'require_marker': False})
     assert found['bin'].confidence == pytest.approx(0.60)
-    assert 'bin' not in names(img, bin={'require_marker': True})
+
+
+# ------------------------------------------- things seen in a lab/room --
+@pytest.mark.parametrize('shirt', [(215, 215, 215), (150, 150, 150)])
+def test_person_is_not_a_bin(shirt):
+    img = sb.room()
+    sb.person(img, 280, 60, shirt=shirt)          # skin is reddish, but not red tape
+    assert ClassicalDetector().detect(img) == []
+
+
+@pytest.mark.parametrize('color', [(70, 120, 175), (90, 140, 200)])
+def test_wooden_table_is_not_gate_or_path(color):
+    img = sb.room()
+    sb.wooden_table(img, 120, 260, 400, 60, color=color)
+    assert not {'gate', 'orange_path'} & names(img)
+
+
+def test_big_orange_area_is_not_a_path():
+    img = sb.room()
+    cv2.rectangle(img, (0, 120), (640, 480), sb.ORANGE, -1)   # orange floor/wall
+    assert 'orange_path' not in names(img)
+
+
+def test_orange_tape_in_a_room_is_still_a_path():
+    img = sb.room()
+    sb.path(img, (320, 330), 260, 40, 20)
+    assert 'orange_path' in names(img)
+
+
+def test_bin_still_found_next_to_a_person():
+    img = sb.water()                               # pool-blue background
+    sb.person(img, 40, 60)
+    sb.bin_with_marker(img, 360, 200, 170, 'X')
+    found = detect(img)
+    assert found['bin'].marker == 'X'
+    assert abs(found['bin'].center[0] - 445) < 15
 
 
 def test_frame_with_no_white_pixels_does_not_crash():

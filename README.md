@@ -335,7 +335,10 @@ older code fails there with `No module named 'dataclasses'`.
 6. **Tune the colours** (needs a screen: a monitor on the Nano, `ssh -X`, or
    copy the video to a laptop). `n`/`p` change range, `s` saves
    `classical_vision.tuned.yaml`. Set the real gate colour here; the orange
-   default is a guess.
+   default is a guess. Testing in a room (not the pool)? Bins are only
+   detected with a vivid red X/O on them, and wooden tables or skin are
+   ignored for the orange path/gate; record frames for tuning with
+   `classical_vision_offline 0 --save-raw-every 15 --out ~/frames`.
 
    ```bash
    python3 -m auv_vision.hsv_tuner ~/pool_buoys.mp4 --config config/classical_vision.yaml

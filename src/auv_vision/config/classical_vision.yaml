@@ -45,6 +45,7 @@ classical_vision:
     real_diameter_m: 0.20   # for the range estimate
     min_circularity: 0.70   # 1.0 = perfect circle
     min_circle_fill: 0.70   # blob area / smallest circle around it (a square is 0.64)
+    min_mean_saturation: 0  # average saturation of the blob (0 = no check)
     min_pixel_fill: 0.70    # coloured pixels inside the outline (rings fail this)
     max_aspect: 1.5
     colors:
@@ -59,7 +60,8 @@ classical_vision:
   gate:
     enabled: true
     colors:                 # SET THIS TO THE REAL GATE COLOUR (orange by default)
-      - {lo: [8, 120, 70], hi: [20, 255, 255]}
+      - {lo: [8, 150, 100], hi: [20, 255, 255]}   # S/V lo high: vivid orange only
+    min_mean_saturation: 170      # wood, skin, cardboard are duller than this
     real_width_m: 0.0       # outer width of the gate; 0 = unknown (no range)
     post_min_elongation: 3.0      # a post is at least 3x taller than wide
     post_max_tilt_deg: 20.0       # and close to vertical
@@ -73,7 +75,9 @@ classical_vision:
   path:
     enabled: true
     colors:
-      - {lo: [8, 120, 70], hi: [20, 255, 255]}
+      - {lo: [8, 150, 100], hi: [20, 255, 255]}
+    min_mean_saturation: 170      # rejects wooden tables (saturation ~150-165)
+    max_area_fraction: 0.4        # bigger than 40% of the frame = table/wall/floor
     min_elongation: 2.0     # long side / short side
     min_rect_fill: 0.35
 
@@ -93,5 +97,9 @@ classical_vision:
     enabled: true
     real_width_m: 0.30
     target_marker: X        # X, O or "" for any (can change on /vision/bin_marker)
-    require_marker: false   # true if pool walls/lights get seen as white bins
-    no_marker_confidence: 0.60
+    require_marker: true    # only a white area WITH a red X/O is a bin
+                            # (otherwise people, walls and lights count as bins)
+    marker_min_saturation: 110    # the X/O must be vivid red (skin is ~60-100)
+    marker_area_ratio: [0.03, 0.7]  # marker area / bin area
+    max_area_fraction: 0.5  # white area bigger than half the frame = wall/floor
+    no_marker_confidence: 0.60    # only used when require_marker is false

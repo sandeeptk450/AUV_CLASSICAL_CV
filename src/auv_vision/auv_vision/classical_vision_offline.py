@@ -29,7 +29,7 @@ CSV_FIELDS = ('frame', 'class_name', 'confidence', 'u', 'v', 'x', 'y', 'w', 'h',
 
 
 def run(source, config=None, out_dir='classical_vision_out', tracking=True, show=False,
-        max_frames=0, save_annotated=True):
+        max_frames=0, save_annotated=True, save_raw_every=0):
     """Process ``source`` and return (per-class Counter, frames, mean FPS)."""
     detector = ClassicalDetector(load_config(config))
     frames = FrameSource(source)
@@ -46,6 +46,10 @@ def run(source, config=None, out_dir='classical_vision_out', tracking=True, show
             detections = detector.process(frame) if tracking else detector.detect(frame)
             total_time += time.perf_counter() - start
             n += 1
+            if save_raw_every and (n - 1) % save_raw_every == 0:
+                raw_dir = os.path.join(out_dir, 'raw')
+                os.makedirs(raw_dir, exist_ok=True)
+                cv2.imwrite(os.path.join(raw_dir, f'{name}.jpg'), frame)
             for det in detections:
                 counts[det.class_name] += 1
                 x, y, w, h = det.bbox
@@ -90,10 +94,14 @@ def main(argv=None):
     parser.add_argument('--show', action='store_true', help='show a live window')
     parser.add_argument('--max-frames', type=int, default=0)
     parser.add_argument('--no-save', action='store_true', help='do not write annotated output')
+    parser.add_argument('--save-raw-every', type=int, default=0, metavar='N',
+                        help='also save every Nth camera frame unmarked to OUT/raw/ '
+                             '(for tuning colours later)')
     args = parser.parse_args(argv)
     try:
         counts, frames, fps = run(args.source, args.config, args.out, not args.no_tracking,
-                                  args.show, args.max_frames, not args.no_save)
+                                  args.show, args.max_frames, not args.no_save,
+                                  args.save_raw_every)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
         print(f'error: {exc}', file=sys.stderr)
         return 1

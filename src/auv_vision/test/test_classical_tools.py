@@ -43,6 +43,16 @@ def test_offline_runner_on_a_video(tmp_path):
     assert (out / 'annotated.mp4').exists() or (out / 'detections.csv').exists()
 
 
+def test_offline_runner_saves_raw_frames(tmp_path):
+    frames = tmp_path / 'frames'
+    frames.mkdir()
+    for i in range(4):
+        cv2.imwrite(str(frames / f'img_{i}.png'), _buoy_image())
+    out = tmp_path / 'out'
+    classical_vision_offline.run(str(frames), out_dir=str(out), save_raw_every=2)
+    assert sorted(p.name for p in (out / 'raw').iterdir()) == ['img_0.jpg', 'img_2.jpg']
+
+
 def test_offline_runner_reports_missing_input(tmp_path):
     assert classical_vision_offline.main([str(tmp_path / 'nothing.mp4')]) == 1
 
