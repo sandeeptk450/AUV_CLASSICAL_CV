@@ -4,7 +4,8 @@
 > of YOLO.** No model file, GPU or inference server is needed. The launch
 > files start `classical_vision` by default (`vision_backend:=yolo` brings
 > YOLO back). Read [CLASSICAL_VISION.md](CLASSICAL_VISION.md) for how it
-> works, how to tune the colours in the pool, and what was fixed.
+> works, how to tune the colours in the pool, and what was fixed. To test it on
+> the vehicle, see [Classical vision on the Jetson Nano](#classical-vision-on-the-jetson-nano).
 
 This repository contains the ROS 2 software for the NIOT AUV mission, vision,
 control, and simulation workflows. The main mission-planner path turns mission
@@ -66,6 +67,17 @@ Run the standalone mission/simulator Python tests directly:
 
 ```bash
 python3 -m pytest src/test_mission/test src/test_mission_sim/test
+```
+
+Run the classical vision tests (no ROS needed; on the Jetson Nano run only the
+`src/auv_vision/test` files, as `tests_offline` also needs `py_trees`):
+
+```bash
+python3 -m pytest tests_offline \
+  src/auv_vision/test/test_classical_detectors.py \
+  src/auv_vision/test/test_classical_tools.py \
+  src/auv_vision/test/test_bin_detection.py \
+  src/auv_vision/test/test_torpedo_detection.py
 ```
 
 Run the command-line mission simulation without ROS or RViz:
@@ -213,6 +225,23 @@ ros2 run auv_vision camera_publisher
 ros2 run auv_vision classical_vision --ros-args -p target_buoy_color:=red
 ```
 
+The full launch files start it for you and accept the vision choices as
+arguments:
+
+```bash
+ros2 launch auv_mission_planner auv_full.launch.py \
+  target_buoy_color:=red bin_marker:=X \
+  vision_config:=/path/to/classical_vision.tuned.yaml
+```
+
+| Launch argument | Default | Meaning |
+|---|---|---|
+| `vision_backend` | `classical` | `classical` (OpenCV) or `yolo` |
+| `vision_config` | `share/auv_vision/config/classical_vision.yaml` | colour (HSV) and shape settings |
+| `target_buoy_color` | `red` | buoy published as plain `buoy` |
+| `bin_marker` | `X` | bin to drop into (`X` or `O`) |
+| `launch_vision` | `true` | `false` starts no camera and no detector |
+
 To use YOLO instead, start the inference server described in
 [docker/yolo/README.md](docker/yolo/README.md) and run
 `ros2 run auv_vision object_detector --ros-args -p inference_host:=127.0.0.1 -p inference_port:=8765`
@@ -254,6 +283,79 @@ The mission planner also provides `path_mission_node`, `gate_mission_node`,
 corresponding task/perception topics and publish requests on
 `/control/requests/path`, `/control/requests/gate`,
 `/control/requests/dropper`, and `/control/requests/torpedo`.
+
+## Classical vision on the Jetson Nano
+
+The classical detector runs on the Nano's CPU. The code works with JetPack 4
+(Ubuntu 18.04, Python 3.6, OpenCV 4.1); use commit `8d418c4` or newer, as
+older code fails there with `No module named 'dataclasses'`.
+
+1. **Libraries.** Use JetPack's OpenCV; do **not** `pip3 install opencv-python`
+   on the Nano (it builds from source for hours and hides JetPack's OpenCV).
+
+   ```bash
+   sudo apt install python3-yaml python3-numpy python3-pip v4l-utils ffmpeg
+   pip3 install --user "pytest<7"
+   python3 -c "import cv2, numpy, yaml; print(cv2.__version__)"
+   ```
+
+2. **Built-in tests** (about 52 pass; they use drawn scenes, not pool video):
+
+   ```bash
+   cd src/auv_vision
+   python3 -m pytest test/test_classical_detectors.py test/test_classical_tools.py \
+       test/test_bin_detection.py test/test_torpedo_detection.py
+   ```
+
+3. **Camera and speed.** Put the Nano in full power, then run the detector on
+   the camera (`0`) or a video; it prints frames per second. Aim for 10 or
+   more; if lower, set `process_width: 480` (or 320) in the YAML.
+
+   ```bash
+   sudo nvpmodel -m 0 && sudo jetson_clocks
+   python3 -m auv_vision.classical_vision_offline 0 --max-frames 300 --out ~/cam_test
+   ```
+
+4. **Record pool footage** with the camera in its real place, each object at
+   about 1, 2 and 4 m, plus one video with no objects (to count false boxes):
+
+   ```bash
+   ffmpeg -f v4l2 -framerate 30 -video_size 640x480 -i /dev/video0 \
+       -c:v libx264 -preset ultrafast -t 120 ~/pool_buoys.mp4
+   ```
+
+5. **Accuracy.** It prints how often each object was found and writes
+   `annotated.mp4` and `detections.csv`. Close objects should be found in 80%
+   of frames or more, and the empty video should give almost nothing.
+
+   ```bash
+   python3 -m auv_vision.classical_vision_offline ~/pool_buoys.mp4 --out ~/res_buoys
+   ```
+
+6. **Tune the colours** (needs a screen: a monitor on the Nano, `ssh -X`, or
+   copy the video to a laptop). `n`/`p` change range, `s` saves
+   `classical_vision.tuned.yaml`. Set the real gate colour here; the orange
+   default is a guess.
+
+   ```bash
+   python3 -m auv_vision.hsv_tuner ~/pool_buoys.mp4 --config config/classical_vision.yaml
+   ```
+
+7. **ROS 2 node.** In the Nano's ROS 2 Jazzy environment, check that
+   `/vision/targets` arrives at about the frame rate, `err_u_px` is positive
+   when the object is on the right, `area_px` grows as it comes closer, and
+   `confidence` is 0.55 or more.
+
+   ```bash
+   ros2 run auv_vision camera_publisher
+   ros2 run auv_vision classical_vision --ros-args -p config_file:=$HOME/classical_vision.tuned.yaml
+   ros2 topic hz /vision/targets
+   ros2 topic echo /vision/targets
+   ```
+
+8. **Bench test, propellers off:** `ros2 launch auv_mission_planner
+   auv_task_test.launch.py` and check the vehicle turns towards a target
+   held to one side. Then test in water one task at a time.
 
 ## Standalone time-based mission
 
