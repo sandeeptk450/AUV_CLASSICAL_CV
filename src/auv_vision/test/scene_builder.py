@@ -17,7 +17,7 @@ WHITE = (235, 235, 235)
 
 def water(width=640, height=480, seed=0):
     """Blue-green water with a soft vertical gradient and a little noise."""
-    rng = np.random.default_rng(seed)
+    rng = np.random.RandomState(seed)   # works on old NumPy too (Jetson)
     rows = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     img = np.zeros((height, width, 3), dtype=np.float32)
     img[..., 0] = 150 - 40 * rows      # B
@@ -88,7 +88,7 @@ def bin_with_marker(img, x, y, size, marker='X'):
 
 def underwater(img, strength=1.0, seed=1):
     """Fake underwater look: red fades, blue-green haze, blur and noise."""
-    rng = np.random.default_rng(seed)
+    rng = np.random.RandomState(seed)
     out = img.astype(np.float32)
     out[..., 2] *= 1.0 - 0.45 * strength       # red is absorbed first
     out[..., 1] *= 1.0 - 0.10 * strength

@@ -198,6 +198,9 @@ def load_config(path=None, overrides=None):
 
 def save_config(cfg, path):
     """Write the config as YAML under a ``classical_vision:`` key."""
+    data = {'classical_vision': cfg}
     with open(path, 'w', encoding='utf-8') as handle:
-        yaml.safe_dump({'classical_vision': cfg}, handle, sort_keys=False,
-                       default_flow_style=None)
+        try:
+            yaml.safe_dump(data, handle, sort_keys=False, default_flow_style=None)
+        except TypeError:  # PyYAML older than 5.1 (Ubuntu 18.04 / JetPack 4)
+            yaml.safe_dump(data, handle, default_flow_style=None)

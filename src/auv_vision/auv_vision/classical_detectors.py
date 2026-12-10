@@ -21,8 +21,6 @@ can go straight into ``TargetDetection`` for the guidance server.
 
 import math
 from collections import deque
-from dataclasses import dataclass, replace
-
 import cv2
 import numpy as np
 
@@ -36,18 +34,42 @@ BUOY_COLORS_BGR = {
 }
 
 
-@dataclass
 class Detection:
-    """One detected object, in original image pixels."""
+    """One detected object, in original image pixels.
 
-    class_name: str
-    confidence: float
-    bbox: tuple            # (x, y, w, h)
-    center: tuple          # (u, v)
-    range_m: float = 0.0   # 0 = unknown
-    angle_rad: float = 0.0  # path only: + means the path turns LEFT
-    marker: str = ''       # bin only: X, O or none
-    kind: str = ''         # which rule found it, for the debug image
+    A plain class (not a dataclass) so it also runs on the Jetson Nano's
+    Python 3.6 (JetPack 4).
+    """
+
+    FIELDS = ('class_name', 'confidence', 'bbox', 'center', 'range_m', 'angle_rad', 'marker',
+              'kind')
+
+    def __init__(self, class_name, confidence, bbox, center, range_m=0.0, angle_rad=0.0,
+                 marker='', kind=''):
+        """Store the values; bbox is (x, y, w, h), center is (u, v)."""
+        self.class_name = class_name
+        self.confidence = confidence
+        self.bbox = bbox
+        self.center = center
+        self.range_m = range_m      # 0 = unknown
+        self.angle_rad = angle_rad  # path only: + means the path turns LEFT
+        self.marker = marker        # bin only: X, O or none
+        self.kind = kind            # which rule found it, for the debug image
+
+    def replace(self, **changes):
+        """Return a copy with some fields changed."""
+        values = {name: getattr(self, name) for name in self.FIELDS}
+        values.update(changes)
+        return Detection(**values)
+
+    def __eq__(self, other):
+        """Compare all fields."""
+        return isinstance(other, Detection) and all(
+            getattr(self, n) == getattr(other, n) for n in self.FIELDS)
+
+    def __repr__(self):
+        """Show all fields."""
+        return 'Detection(' + ', '.join(f'{n}={getattr(self, n)!r}' for n in self.FIELDS) + ')'
 
     @property
     def area(self):
@@ -355,7 +377,7 @@ class DetectionTracker:
         angle = math.atan2(a * math.sin(old.angle_rad) + (1 - a) * math.sin(new.angle_rad),
                            a * math.cos(old.angle_rad) + (1 - a) * math.cos(new.angle_rad))
         bbox = (int(round(u - w / 2)), int(round(v - h / 2)), int(round(w)), int(round(h)))
-        return replace(new, center=(u, v), bbox=bbox, range_m=range_m, angle_rad=angle)
+        return new.replace(center=(u, v), bbox=bbox, range_m=range_m, angle_rad=angle)
 
     def update(self, detections):
         """Feed one frame of detections; return the ones that are confirmed."""
