@@ -371,3 +371,51 @@ def test_sim_profile_on_gazebo_colours():
     assert {'gate', 'torpedo_target', 'green_buoy', 'red_buoy', 'buoy'} <= set(found)
     assert abs(found['torpedo_target'].center[0] - 445) < 6
     assert abs(found['green_buoy'].center[0] - 420) < 6        # not the frame
+
+
+# ------------------------------------------- only the current task's object --
+def _everything_scene():
+    img = sb.water()
+    sb.buoy(img, (90, 90), 35, sb.RED)
+    sb.gate(img, 20, 620, 20, 460)
+    sb.torpedo_board(img, 360, 60, 220, 160)
+    sb.bin_with_marker(img, 200, 260, 150, 'X')
+    return img
+
+
+def test_all_objects_found_when_no_task_is_set():
+    assert {'buoy', 'gate', 'torpedo_target', 'bin'} <= names(_everything_scene())
+
+
+@pytest.mark.parametrize('task, expected', [
+    ('bin', {'bin'}),
+    ('dropper_full', {'bin'}),                       # mission sequencer's /vision/mode
+    ('torpedo_target', {'torpedo_target'}),          # BT planner's target_class
+    ('buoy', {'buoy', 'red_buoy'}),
+    ('gate', {'gate'}),
+    ('none', set()),
+])
+def test_only_the_current_task_is_detected(task, expected):
+    detector = ClassicalDetector()
+    detector.set_active_targets(task)
+    assert {d.class_name for d in detector.detect(_everything_scene())} == expected
+
+
+def test_path_only_still_ignores_gate_posts():
+    img = sb.water()
+    sb.gate(img, 150, 480, 100, 380)
+    detector = ClassicalDetector()
+    detector.set_active_targets('path')
+    assert detector.detect(img) == []
+
+
+def test_parse_active_targets():
+    from auv_vision.classical_detectors import parse_active_targets
+    assert parse_active_targets('all') is None
+    assert parse_active_targets('') is None
+    assert parse_active_targets('octagon_scan') is None
+    assert parse_active_targets('path_and_buoy_scan') == {'path', 'buoy'}
+    assert parse_active_targets('Buoy, gate') == {'buoy', 'gate'}
+    assert parse_active_targets('orange_path') == {'path'}
+    with pytest.raises(ValueError):
+        parse_active_targets('submarine')

@@ -8,6 +8,11 @@ Subscribes
     image_topic (default /camera/image_raw)      sensor_msgs/Image
     /mission/target_buoy_color                   std_msgs/String  red|yellow|green
     /vision/bin_marker                           std_msgs/String  X|O
+    /vision/active_targets                       std_msgs/String  which detectors run,
+                                                 e.g. "bin" during the bin-drop task
+                                                 (published by the BT planner), "all"
+    /vision/mode                                 std_msgs/String  same, from the
+                                                 mission sequencer ("dropper_full", ...)
 
 Publishes
     /vision/targets       auv_interfaces/TargetDetectionArray  (BT planner + guidance)
@@ -67,6 +72,7 @@ class ClassicalVisionNode(Node):
         self.declare_parameter('publish_debug_image', True)
         self.declare_parameter('publish_legacy_topics', True)
         self.declare_parameter('max_rate_hz', 0.0)        # 0 = every frame
+        self.declare_parameter('active_targets', 'all')   # e.g. "bin" or "buoy,gate"
 
         config_file = str(self.get_parameter('config_file').value).strip()
         config_file = config_file or default_config_path()
@@ -81,6 +87,7 @@ class ClassicalVisionNode(Node):
         if marker:
             self.detector.set_target_marker(marker)
 
+        self.detector.set_active_targets(str(self.get_parameter('active_targets').value))
         self._debug = bool(self.get_parameter('publish_debug_image').value)
         self._legacy = bool(self.get_parameter('publish_legacy_topics').value)
         rate = float(self.get_parameter('max_rate_hz').value)
@@ -110,11 +117,14 @@ class ClassicalVisionNode(Node):
                                  self._image_cb, qos_profile_sensor_data)
         self.create_subscription(String, '/mission/target_buoy_color', self._buoy_color_cb, 10)
         self.create_subscription(String, '/vision/bin_marker', self._bin_marker_cb, 10)
+        self.create_subscription(String, '/vision/active_targets', self._active_targets_cb, 10)
+        self.create_subscription(String, '/vision/mode', self._active_targets_cb, 10)
 
         self.get_logger().info(
             f"Classical CV vision ready (config: {config_file or 'built-in defaults'}, "
             f'buoy colour: {self.detector.target_buoy_color}, '
-            f"bin marker: {self.detector.target_marker or 'any'})")
+            f"bin marker: {self.detector.target_marker or 'any'}, "
+            f'detecting: {self._active_text()})')
 
     # ------------------------------------------------------------ inputs --
     def _buoy_color_cb(self, msg):
@@ -131,6 +141,20 @@ class ClassicalVisionNode(Node):
             self.get_logger().info(f'Target bin marker is now {marker}')
         except ValueError as exc:
             self.get_logger().warning(str(exc))
+
+    def _active_text(self):
+        active = self.detector.active_targets
+        return 'all' if active is None else (', '.join(sorted(active)) or 'nothing')
+
+    def _active_targets_cb(self, msg):
+        before = self.detector.active_targets
+        try:
+            self.detector.set_active_targets(msg.data)
+        except ValueError as exc:
+            self.get_logger().warning(str(exc))
+            return
+        if self.detector.active_targets != before:
+            self.get_logger().info(f'Now detecting: {self._active_text()}')
 
     def _image_cb(self, msg):
         now = time.monotonic()
@@ -168,8 +192,10 @@ class ClassicalVisionNode(Node):
             self._publish_legacy(detections, header, width, height)
         if self._debug:
             try:
-                debug = self._bridge.cv2_to_imgmsg(annotate(frame, detections, self._fps),
-                                                   encoding='bgr8')
+                drawn = annotate(frame, detections, self._fps)
+                cv2.putText(drawn, f'detecting: {self._active_text()}', (10, 46),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2, cv2.LINE_AA)
+                debug = self._bridge.cv2_to_imgmsg(drawn, encoding='bgr8')
                 debug.header = header
                 self._debug_pub.publish(debug)
             except (CvBridgeError, cv2.error):

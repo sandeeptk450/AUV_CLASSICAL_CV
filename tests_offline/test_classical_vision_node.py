@@ -205,3 +205,46 @@ def test_buoy_task_tree_reads_the_legacy_json(make_node, monkeypatch):
     assert tree.blackboard.target_found is True
     assert tree.blackboard.detected_color == 'green'
     assert tree.blackboard.norm_x == pytest.approx(-0.375, abs=0.03)   # (200-320)/320
+
+
+# ------------------------------------------- only the current task's object --
+def test_only_the_active_task_object_is_published(make_node):
+    node = make_node()
+    img = sb.water()
+    sb.buoy(img, (90, 90), 35, sb.RED)
+    sb.bin_with_marker(img, 250, 200, 160, 'X')
+    send(node, img)
+    assert {'buoy', 'bin'} <= set(targets(node)[1])
+    node.subscriptions['/vision/active_targets'](fake_ros.String(data='bin'))
+    send(node, img)
+    assert set(targets(node)[1]) == {'bin'}
+    node.subscriptions['/vision/mode'](fake_ros.String(data='buoy_full'))
+    send(node, img)
+    assert set(targets(node)[1]) == {'buoy', 'red_buoy'}
+    node.subscriptions['/vision/active_targets'](fake_ros.String(data='all'))
+    send(node, img)
+    assert {'buoy', 'bin'} <= set(targets(node)[1])
+
+
+def test_active_targets_parameter_and_bad_words(make_node):
+    node = make_node(active_targets='bin')
+    assert node.detector.active_targets == {'bin'}
+    node.subscriptions['/vision/active_targets'](fake_ros.String(data='spaceship'))
+    assert node.detector.active_targets == {'bin'}            # unchanged
+    assert any('spaceship' in line for line in node.get_logger().lines)
+
+
+def test_bt_planner_tells_vision_the_current_task():
+    fake_ros.PARAM_OVERRIDES['bt_mission_planner'] = {'mission_config_path': MISSION_YAML}
+    from auv_mission_planner.bt_pytrees import bt_mission_planner_pytrees as mod
+    planner = mod.BTPyTreesPlannerNode()
+    pub = planner.publishers['/vision/active_targets']
+    planner._publish_active_targets()
+    assert pub.messages[-1].data == 'all'                      # no mission yet
+    planner._bb['mission_active'] = True
+    planner._bb['current_objective'] = {'target_class': 'bin'}
+    planner._publish_active_targets()
+    assert pub.messages[-1].data == 'bin'
+    count = len(pub.messages)
+    planner._publish_active_targets()                          # same, within 1 s
+    assert len(pub.messages) == count

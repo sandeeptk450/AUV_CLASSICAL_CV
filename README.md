@@ -4,7 +4,9 @@
 > of YOLO.** No model file, GPU or inference server is needed. The launch
 > files start `classical_vision` by default (`vision_backend:=yolo` brings
 > YOLO back). Read [CLASSICAL_VISION.md](CLASSICAL_VISION.md) for how it
-> works, how to tune the colours in the pool, and what was fixed. To test it on
+> works, how to tune the colours in the pool, and what was fixed. During a
+> task only that task's object is detected (e.g. only the bin during bin
+> drop); the BT planner sets this on `/vision/active_targets`. To test it on
 > the vehicle, see [Classical vision on the Jetson Nano](#classical-vision-on-the-jetson-nano).
 
 This repository contains the ROS 2 software for the NIOT AUV mission, vision,

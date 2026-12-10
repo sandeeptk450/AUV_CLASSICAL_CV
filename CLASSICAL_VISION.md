@@ -50,6 +50,33 @@ A small tracker only publishes an object after it was seen in 3 of the last
 seen, it counts as a new object and needs 3 frames again, so two different
 false blobs taking turns can never be published.
 
+## Only the current task's object is detected
+
+During a task the node runs only the detector that task needs. For example,
+during the bin-drop task it looks only for bins: buoys, the gate, the path
+and the torpedo board are not detected or published, even if they are in
+view. This also saves CPU on the Jetson Nano.
+
+* **BT mission planner (auv_full):** automatic. The planner publishes the
+  current objective's `target_class` on `/vision/active_targets` (`buoy`,
+  `gate`, `bin`, `torpedo_target`) and `all` when no mission is running.
+* **Mission sequencer:** automatic too; its `/vision/mode` strings
+  (`buoy_full`, `path_and_gate_scan`, `dropper_full`, ...) are understood.
+* **By hand** (testing one object):
+
+  ```bash
+  ros2 topic pub --once /vision/active_targets std_msgs/String "{data: bin}"
+  ros2 topic pub --once /vision/active_targets std_msgs/String "{data: 'buoy,gate'}"
+  ros2 topic pub --once /vision/active_targets std_msgs/String "{data: all}"
+  ros2 run auv_vision classical_vision --ros-args -p active_targets:=bin
+  ```
+
+Words accepted: `buoy`, `gate`, `path`, `torpedo`, `bin`, their class names
+(`torpedo_target`, `orange_path`), `dropper`, `all` and `none`. The debug image
+shows what is being detected ("detecting: bin"). When only the path is wanted,
+gate detection still runs in the background (not published) so the gate
+posts are not mistaken for the path.
+
 ## What is published
 
 | Topic | Type | Used by |

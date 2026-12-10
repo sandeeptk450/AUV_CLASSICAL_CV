@@ -77,6 +77,48 @@ class Detection:
         return float(self.bbox[2] * self.bbox[3])
 
 
+TARGET_KEYS = ('buoy', 'gate', 'path', 'torpedo', 'bin')
+
+# other words that mean one of the keys (mission task names, class names)
+_TARGET_ALIASES = {
+    'buoys': 'buoy', 'target': 'buoy', 'red_buoy': 'buoy', 'yellow_buoy': 'buoy',
+    'green_buoy': 'buoy',
+    'orange_path': 'path', 'marker': 'path',
+    'torpedo_target': 'torpedo', 'torpedoes': 'torpedo',
+    'bins': 'bin', 'dropper': 'bin', 'bin_drop': 'bin', 'bin_other_marker': 'bin',
+}
+
+
+def parse_active_targets(text):
+    """Turn a task description into the set of detectors to run.
+
+    Returns None for "all" (or empty text), otherwise a set of keys from
+    TARGET_KEYS. Accepts plain lists ("bin", "buoy,gate"), class names
+    ("torpedo_target") and the mission sequencer's /vision/mode strings
+    ("path_and_buoy_scan", "dropper_full"). "none" turns every detector off.
+    Raises ValueError for a word it does not know.
+    """
+    text = str(text or '').strip().lower()
+    if text in ('', 'all', '*', 'octagon_scan'):
+        return None
+    if text == 'none':
+        return set()
+    keys = set()
+    for word in text.replace(',', ' ').split():
+        for suffix in ('_full', '_scan'):
+            if word.endswith(suffix):
+                word = word[:-len(suffix)]
+        for part in word.split('_and_'):
+            key = _TARGET_ALIASES.get(part, part)
+            if key == 'octagon':
+                return None              # surfacing task: nothing to filter
+            if key not in TARGET_KEYS:
+                raise ValueError(f'unknown vision target "{part}" '
+                                 f'(use {", ".join(TARGET_KEYS)}, all or none)')
+            keys.add(key)
+    return keys
+
+
 # --------------------------------------------------------------- helpers ----
 def _odd(value):
     value = int(value)
@@ -459,8 +501,26 @@ class ClassicalDetector:
                                         tracking.get('max_jump_fraction', 0.0))
         self.target_buoy_color = str(self.cfg['buoy']['target_color']).strip().lower()
         self.target_marker = str(self.cfg['bin']['target_marker'] or '').strip().upper()
+        self.active_targets = None       # None = every enabled detector runs
 
     # -- run-time settings ------------------------------------------------
+    def set_active_targets(self, targets):
+        """Run only some detectors, e.g. only "bin" during the bin-drop task.
+
+        ``targets`` is a set of keys, None for all, or text for
+        parse_active_targets(). Objects not in the set are never published.
+        """
+        if not isinstance(targets, (set, frozenset, type(None))):
+            targets = parse_active_targets(targets)
+        if targets != self.active_targets:
+            self.active_targets = None if targets is None else set(targets)
+            self.tracker.reset()
+
+    def is_active(self, key):
+        """True when detector ``key`` is enabled and wanted for this task."""
+        return bool(self.cfg[key]['enabled']) and (
+            self.active_targets is None or key in self.active_targets)
+
     def set_target_buoy_color(self, color):
         """Change which buoy colour is published as plain "buoy"."""
         color = str(color).strip().lower()
@@ -525,21 +585,25 @@ class ClassicalDetector:
 
         # 1. bin first: its red marker must not be taken for a buoy/torpedo
         bin_boxes = []
-        if cfg['bin']['enabled']:
+        if self.is_active('bin'):
             bin_boxes = self._detect_bin(small, fx_small, add)
 
-        # 2. gate
+        # 2. gate (also run, unpublished, when only the path is wanted and
+        #    both share a colour, so the gate posts are not called a path)
         gate_members = []
-        if cfg['gate']['enabled']:
+        same_color = cfg['path']['colors'] == cfg['gate']['colors']
+        need_gate_for_path = (self.is_active('path') and same_color
+                              and bool(cfg['gate']['enabled']))
+        if self.is_active('gate') or need_gate_for_path:
             gate = detect_gate(mask_for(cfg['gate']['colors']), cfg['gate'], min_area, hsv)
             if gate is not None:
                 bbox, confidence, kind, gate_members = gate
-                add(names['gate'], bbox, confidence, float(cfg['gate']['real_width_m']),
-                    kind=kind)
+                if self.is_active('gate'):
+                    add(names['gate'], bbox, confidence, float(cfg['gate']['real_width_m']),
+                        kind=kind)
 
         # 3. path (ignores blobs that are part of the gate)
-        if cfg['path']['enabled']:
-            same_color = cfg['path']['colors'] == cfg['gate']['colors']
+        if self.is_active('path'):
             path = detect_path(mask_for(cfg['path']['colors']), cfg['path'], min_area,
                                bin_boxes, gate_members if same_color else (), hsv)
             if path is not None:
@@ -547,7 +611,7 @@ class ClassicalDetector:
                 add(names['path'], bbox, confidence, angle_rad=angle)
 
         # 4. torpedo board
-        if cfg['torpedo']['enabled']:
+        if self.is_active('torpedo'):
             torpedo = detect_torpedo(mask_for(cfg['torpedo']['colors']), cfg['torpedo'],
                                      min_area, bin_boxes, hsv)
             if torpedo is not None:
@@ -556,7 +620,7 @@ class ClassicalDetector:
                     kind='hole' if has_hole else 'board')
 
         # 5. buoys, one per colour
-        if cfg['buoy']['enabled']:
+        if self.is_active('buoy'):
             buoy_cfg = cfg['buoy']
             diameter = float(buoy_cfg['real_diameter_m'])
             for color, ranges in buoy_cfg['colors'].items():

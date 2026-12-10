@@ -159,6 +159,11 @@ class BTPyTreesPlannerNode(Node):
         self._enable_pub = self.create_publisher(Bool, "/control/enable", 10)
         self._payload_enable_pub = self.create_publisher(Bool, "/payload/enable", 10)
         self._status_pub = self.create_publisher(String, "/mission/status", 10)
+        # Tells the vision node which object the current task needs, so only
+        # that one is detected (e.g. only "bin" during the bin-drop task).
+        self._active_targets_pub = self.create_publisher(String, "/vision/active_targets", 10)
+        self._last_active_targets = None
+        self._last_active_targets_mono = 0.0
 
         root = self._build_trees(objectives)
         self._tree = py_trees.trees.BehaviourTree(root)
@@ -223,6 +228,23 @@ class BTPyTreesPlannerNode(Node):
         max_y = float(self._arena_cfg.get("max_y_m", 1e6))
         max_z = float(self._arena_cfg.get("safe_max_depth_m", 1e6))
         return (min_x <= p.x <= max_x) and (min_y <= p.y <= max_y) and (p.z <= max_z)
+
+    def _publish_active_targets(self) -> None:
+        """Send the current objective's target class to the vision node.
+
+        "all" while no mission is running. Sent when it changes and once a
+        second (so a vision node started later still gets it).
+        """
+        target = "all"
+        if self._bb.get("mission_active", False):
+            target = self._bb.get("current_objective", {}).get("target_class", "") or "all"
+        now = time.monotonic()
+        if target != self._last_active_targets or (now - self._last_active_targets_mono) >= 1.0:
+            msg = String()
+            msg.data = target
+            self._active_targets_pub.publish(msg)
+            self._last_active_targets = target
+            self._last_active_targets_mono = now
 
     def _target_visible(self, bb: dict) -> bool:
         now = time.monotonic()
@@ -389,6 +411,7 @@ class BTPyTreesPlannerNode(Node):
                 self._bb["last_enable_pub_mono"] = now
 
         self._tree.tick()
+        self._publish_active_targets()
         start = self._bb.get("mission_start_mono") or self._start_mono
         msg = String()
         msg.data = json.dumps({
