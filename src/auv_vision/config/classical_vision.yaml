@@ -33,9 +33,11 @@ classical_vision:
     torpedo: torpedo_target
 
   tracking:
-    min_hits: 2             # seen in 2 of the last 3 frames before publishing
-    window: 3
+    min_hits: 3             # seen in 3 of the last 4 frames before publishing
+    window: 4
     smoothing: 0.4          # 0 = raw values, closer to 1 = smoother but slower
+    max_jump_fraction: 0.25 # jumping further than 25% of the image diagonal
+                            # counts as a new object (needs 3 hits again)
 
   buoy:
     enabled: true
@@ -45,7 +47,7 @@ classical_vision:
     real_diameter_m: 0.20   # for the range estimate
     min_circularity: 0.70   # 1.0 = perfect circle
     min_circle_fill: 0.70   # blob area / smallest circle around it (a square is 0.64)
-    min_mean_saturation: 0  # average saturation of the blob (0 = no check)
+    min_mean_saturation: 110  # buoys are vivid; faces, hands, wood are duller
     min_pixel_fill: 0.70    # coloured pixels inside the outline (rings fail this)
     max_aspect: 1.5
     colors:
@@ -90,7 +92,9 @@ classical_vision:
     min_area_px: 1500       # the board is big; small blobs are not boards
     min_extent: 0.55        # blob area / bounding box area (rectangle ~ 1.0)
     min_solidity: 0.80
-    require_hole: false     # true = only accept a board whose cut-out is visible
+    min_mean_saturation: 150  # dull red (clothes, bricks, wood) is rejected
+    require_hole: true      # the cut-out must be visible (a plain red
+                            # rectangle such as a shirt or box is not the board)
     min_hole_ratio: 0.04    # hole area / board area
 
   bin:

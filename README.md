@@ -333,7 +333,8 @@ older code fails there with `No module named 'dataclasses'`.
    ```
 
 6. **Tune the colours** (needs a screen: a monitor on the Nano, `ssh -X`, or
-   copy the video to a laptop). `n`/`p` change range, `s` saves
+   copy the video to a laptop). Click on the object to set the range
+   around its colour, then fine-tune the sliders. `n`/`p` change range, `s` saves
    `classical_vision.tuned.yaml`. Set the real gate colour here; the orange
    default is a guess. Testing in a room (not the pool)? Bins are only
    detected with a vivid red X/O on them, and wooden tables or skin are

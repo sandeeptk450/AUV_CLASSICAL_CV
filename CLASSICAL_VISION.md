@@ -34,18 +34,21 @@ torpedo board share a colour).
 
 | Object | Colour (pool default) | Shape test | Published as |
 |---|---|---|---|
-| Buoy | red, yellow, green | round (circularity, fills its circle), solid (no ring) | `red_buoy`, `yellow_buoy`, `green_buoy`, plus `buoy` for the target colour |
+| Buoy | red, yellow, green | round (circularity, fills its circle), solid (no ring), vivid colour (not a face or hand) | `red_buoy`, `yellow_buoy`, `green_buoy`, plus `buoy` for the target colour |
 | Gate | orange | two vertical posts of similar height side by side, **or** one hollow frame (posts + top bar) | `gate` |
 | Path | orange | one long solid strip; its angle is measured | `orange_path` |
-| Torpedo board | red | big, roughly rectangular, not round; a visible cut-out raises confidence | `torpedo_target` |
+| Torpedo board | red | big, roughly rectangular, not round, vivid red (not maroon cloth or brick), and its cut-out must be visible (`require_hole`) | `torpedo_target` |
 | Bin | white + red X/O | Pranav's bin finder (`bin_detection.py`), then the X/O must be vivid red (not skin) and a sensible size, and the white area must be under half the frame | `bin` (wanted marker), `bin_other_marker` (wrong marker) |
 
 Order matters: the bin is found first so its red X/O is not taken for a buoy
 or torpedo board; the gate is found before the path so the gate posts are not
 reported as a path.
 
-A small tracker only publishes an object after it was seen in 2 of the last
-3 frames, and smooths the centre, size and range.
+A small tracker only publishes an object after it was seen in 3 of the last
+4 frames (about 0.2 s), and smooths the centre, size and range. If an object
+"jumps" more than a quarter of the image diagonal from where it was last
+seen, it counts as a new object and needs 3 frames again, so two different
+false blobs taking turns can never be published.
 
 ## What is published
 
@@ -128,7 +131,9 @@ yellow drifts towards green, so they **must** be tuned on real footage.
    ```
 
    Left: the frame with the detections. Right: the mask of the selected
-   colour range. Move the sliders until only the object is white. `n` / `p`
+   colour range. **Click on the object in the left picture** to set the
+   range around its colour, then move the sliders until only the object is
+   white. `n` / `p`
    change the range (buoy red, buoy yellow, gate, ...), space pauses, `.`
    steps one frame, `s` saves to `classical_vision.tuned.yaml`.
 3. Copy the values you like into `classical_vision.yaml` (or pass the tuned
@@ -210,7 +215,7 @@ colcon test --packages-select auv_vision && colcon test-result --verbose
 
 The tests draw fake scenes (`src/auv_vision/test/scene_builder.py`) and check
 each detector, the confusing cases (red X/O vs buoy, highlight vs cut-out,
-posts vs path), the 2-of-3 tracker, the YAML files, the ROS node, and that
+posts vs path), the 3-of-4 tracker and its jump check, the YAML files, the ROS node, and that
 the guidance server, BT planner and buoy task tree accept the output. They
 also check that the launch files start the classical detector by default.
 They do not replace testing on real pool video.

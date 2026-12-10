@@ -54,12 +54,14 @@ DEFAULT_CONFIG = {
         'torpedo': 'torpedo_target',
     },
     # A target must be seen in `min_hits` of the last `window` frames before
-    # it is published (stops one-frame flickers). `smoothing` is the weight
+    # it is published (stops flickers; 3 of 4 adds about 0.2 s of delay). `smoothing` is the weight
     # of the old value in the moving average of centre and area.
     'tracking': {
-        'min_hits': 2,
-        'window': 3,
+        'min_hits': 3,
+        'window': 4,
         'smoothing': 0.4,
+        # a jump of more than 25% of the image diagonal starts a new track
+        'max_jump_fraction': 0.25,
     },
     'buoy': {
         'enabled': True,
@@ -71,8 +73,9 @@ DEFAULT_CONFIG = {
         'min_circularity': 0.70,
         # blob area / area of the smallest circle around it
         'min_circle_fill': 0.70,
-        # average saturation of the blob's coloured pixels (0 = no check)
-        'min_mean_saturation': 0,
+        # average saturation of the blob's coloured pixels: buoys are vivid,
+        # faces, hands and wood are not
+        'min_mean_saturation': 110,
         # coloured pixels / blob area (rejects rings such as the "O" marker)
         'min_pixel_fill': 0.70,
         'max_aspect': 1.5,
@@ -124,8 +127,11 @@ DEFAULT_CONFIG = {
         'min_area_px': 1500,
         'min_extent': 0.55,
         'min_solidity': 0.80,
-        # A cut-out shows up as a hole inside the board.
-        'require_hole': False,
+        # dull red (clothes, bricks, wood) is rejected
+        'min_mean_saturation': 150,
+        # A cut-out shows up as a hole inside the board. Required, so a
+        # plain red rectangle (a shirt, a box) is not taken for the board.
+        'require_hole': True,
         'min_hole_ratio': 0.04,
     },
     'bin': {

@@ -6,6 +6,7 @@ import os
 from auv_vision import classical_vision_offline, hsv_tuner
 from auv_vision.classical_config import load_config
 import cv2
+import numpy as np
 import pytest
 import scene_builder as sb
 
@@ -24,7 +25,7 @@ def test_offline_runner_on_a_folder(tmp_path):
     out = tmp_path / 'out'
     counts, n, fps = classical_vision_offline.run(str(frames), out_dir=str(out))
     assert n == 3 and fps > 0
-    assert counts['buoy'] == 2                    # frame 1 waits for confirmation
+    assert counts['buoy'] == 1                    # frames 1-2 wait for confirmation (3 of 4)
     rows = list(csv.DictReader(open(out / 'detections.csv')))
     assert {r['class_name'] for r in rows} >= {'buoy', 'red_buoy'}
     assert (out / 'img_2_det.png').exists()
@@ -67,6 +68,15 @@ def test_tuner_lists_and_edits_every_range():
     hsv_tuner.set_values(gate, [10, 100, 60, 25, 255, 250])
     assert cfg['gate']['colors'][0] == {'lo': [10, 100, 60], 'hi': [25, 255, 250]}
     assert hsv_tuner.get_values(gate) == [10, 100, 60, 25, 255, 250]
+
+
+def test_tuner_click_sets_a_range_around_the_colour():
+    patch = np.zeros((9, 9, 3), dtype=np.uint8)
+    patch[:] = (14, 230, 200)                   # orange tape
+    patch[0, 0] = (90, 30, 30)                  # one odd pixel is ignored
+    assert hsv_tuner.range_from_patch(patch) == [6, 160, 120, 22, 255, 255]
+    patch[:] = (2, 200, 150)                    # red near H = 0
+    assert hsv_tuner.range_from_patch(patch)[0] == 0
 
 
 def test_tuner_saves_next_to_the_original(tmp_path):

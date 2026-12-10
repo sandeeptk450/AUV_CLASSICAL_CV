@@ -29,7 +29,7 @@ def image_msg(img, sec=7):
     return fake_ros.Image(frame=img, header=fake_ros.Header(stamp=fake_ros.Time(sec=sec)))
 
 
-def send(node, img, times=2):
+def send(node, img, times=3):          # 3 of 4 frames confirm a target
     for _ in range(times):
         node.subscriptions['/camera/image_raw'](image_msg(img))
 
@@ -63,9 +63,9 @@ def test_publishes_target_detections_for_the_planner(make_node):
     assert off.x == pytest.approx(620.5 * 0.20 / math.sqrt(buoy.area_px), rel=0.05)
 
 
-def test_first_frame_is_held_back_until_confirmed(make_node):
+def test_first_frames_are_held_back_until_confirmed(make_node):
     node = make_node()
-    send(node, buoy_scene(), times=1)
+    send(node, buoy_scene(), times=2)
     assert node.publishers['/vision/targets'].messages[-1].detections == []
     send(node, buoy_scene(), times=1)
     assert 'buoy' in targets(node)[1]

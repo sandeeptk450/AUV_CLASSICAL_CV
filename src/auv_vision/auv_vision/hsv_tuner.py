@@ -10,6 +10,10 @@ The window shows the frame with the detections on the left and the mask of
 the selected colour range on the right (white = inside the range).
 Move the sliders until only the object is white.
 
+Mouse:
+    click     on the object in the LEFT picture: the selected range is set
+              around that colour (then fine-tune with the sliders)
+
 Keys:
     n / p     next / previous colour range (buoy red, buoy yellow, gate, ...)
     space     pause / play a video
@@ -63,6 +67,18 @@ def set_values(entry, values):
     values = [int(v) for v in values]
     ranges[i]['lo'] = values[:3]
     ranges[i]['hi'] = values[3:]
+
+
+def range_from_patch(hsv_patch, hue_margin=8, sat_margin=70, val_margin=80):
+    """Suggest [H lo, S lo, V lo, H hi, S hi, V hi] around a clicked colour.
+
+    Uses the median of the patch so one odd pixel does not matter. Red near
+    H = 0/179 cannot be one range: the side the click is on is used.
+    """
+    pixels = np.asarray(hsv_patch).reshape(-1, 3)
+    h, s, v = (int(np.median(pixels[:, i])) for i in range(3))
+    return [max(0, h - hue_margin), max(0, s - sat_margin), max(0, v - val_margin),
+            min(179, h + hue_margin), 255, 255]
 
 
 def default_out_path(config_path):
@@ -123,6 +139,21 @@ def main(argv=None):
 
     current = 0
     load_sliders(entries[current])
+    state = {'hsv': None}
+
+    def on_click(event, x, y, _flags, _param):
+        hsv = state['hsv']
+        if event != cv2.EVENT_LBUTTONDOWN or hsv is None:
+            return
+        if x >= hsv.shape[1] or y >= hsv.shape[0]:
+            return                               # clicked on the mask side
+        patch = hsv[max(0, y - 4):y + 5, max(0, x - 4):x + 5]
+        values = range_from_patch(patch)
+        set_values(entries[current], values)
+        load_sliders(entries[current])
+        print(f'{entries[current][0]}: lo {values[:3]} hi {values[3:]}')
+
+    cv2.setMouseCallback(WINDOW, on_click)
     paused = not source.is_video
     frame = None
     step = True
@@ -138,6 +169,8 @@ def main(argv=None):
             print('error: no frames', file=sys.stderr)
             return 1
         set_values(entries[current], [cv2.getTrackbarPos(n, WINDOW) for n, _ in SLIDERS])
+        small, _ = resize_for_processing(frame, int(cfg['process_width']))
+        state['hsv'] = cv2.cvtColor(preprocess(small, cfg), cv2.COLOR_BGR2HSV)
         cv2.imshow(WINDOW, render(cfg, frame, entries[current]))
         key = cv2.waitKey(30 if not paused else 60) & 0xFF
         if key in (ord('q'), 27):

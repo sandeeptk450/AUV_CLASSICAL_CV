@@ -82,8 +82,8 @@ def test_red_buoy_is_not_a_torpedo_board_even_with_a_highlight():
 def test_square_red_board_is_not_a_buoy():
     img = sb.water()
     cv2.rectangle(img, (220, 140), (420, 340), sb.RED, -1)
-    found = names(img)
-    assert 'red_buoy' not in found and 'torpedo_target' in found
+    assert 'red_buoy' not in names(img)
+    assert 'torpedo_target' in names(img, torpedo={'require_hole': False})
 
 
 # ------------------------------------------------------------------- gate --
@@ -152,11 +152,27 @@ def test_torpedo_board_with_cut_out():
     assert board.range_m == pytest.approx(620.5 * 1.8 / board.bbox[2], rel=1e-6)
 
 
-def test_require_hole_rejects_a_plain_board():
+def test_plain_red_rectangle_is_not_the_board_by_default():
     img = sb.water()
-    sb.torpedo_board(img, 180, 120, 280, 220, hole=False)
-    assert 'torpedo_target' in names(img)
-    assert 'torpedo_target' not in names(img, torpedo={'require_hole': True})
+    sb.torpedo_board(img, 180, 120, 280, 220, hole=False)   # like a red shirt or box
+    assert 'torpedo_target' not in names(img)
+    assert 'torpedo_target' in names(img, torpedo={'require_hole': False})
+
+
+def test_dull_red_is_not_the_board():
+    img = sb.water()
+    sb.torpedo_board(img, 180, 120, 280, 220, color=(60, 60, 120))   # brick/maroon cloth
+    assert 'torpedo_target' not in names(img)
+    loose = {'min_mean_saturation': 0,
+             'colors': [{'lo': [0, 80, 50], 'hi': [8, 255, 255]},
+                        {'lo': [165, 80, 50], 'hi': [179, 255, 255]}]}
+    assert 'torpedo_target' in names(img, torpedo=loose)
+
+
+def test_face_is_not_a_buoy():
+    img = sb.room()
+    sb.buoy(img, (320, 200), 45, (140, 170, 220))   # round, skin coloured
+    assert ClassicalDetector().detect(img) == []
 
 
 # -------------------------------------------------------------------- bin --
@@ -270,6 +286,24 @@ def test_annotate_draws_on_a_copy():
 # --------------------------------------------------------------- tracker --
 def _det(u=100.0, name='buoy'):
     return Detection(name, 0.9, (int(u) - 10, 90, 20, 20), (u, 100.0))
+
+
+def test_tracker_jump_starts_a_new_track():
+    tracker = DetectionTracker(window=4, min_hits=3, smoothing=0.0, max_jump_fraction=0.25)
+    size = (640, 480)                                   # diagonal 800 px, limit 200 px
+    tracker.update([_det(100.0)], size)
+    tracker.update([_det(110.0)], size)
+    assert len(tracker.update([_det(120.0)], size)) == 1   # 3 hits close together
+    assert tracker.update([_det(500.0)], size) == []        # jumped 380 px: new object
+    tracker.update([_det(505.0)], size)
+    assert len(tracker.update([_det(510.0)], size)) == 1
+
+
+def test_tracker_ignores_two_blobs_taking_turns():
+    tracker = DetectionTracker(window=4, min_hits=3, smoothing=0.0, max_jump_fraction=0.25)
+    size = (640, 480)
+    out = [tracker.update([_det(u)], size) for u in (80.0, 560.0, 80.0, 560.0, 80.0, 560.0)]
+    assert all(o == [] for o in out)
 
 
 def test_tracker_needs_two_of_three_frames():

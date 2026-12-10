@@ -324,7 +324,7 @@ def detect_path(mask, cfg, min_area, exclude_boxes=(), skip_bboxes=(), hsv=None)
     return blob.bbox, confidence, path_angle(blob.contour)
 
 
-def detect_torpedo(mask, cfg, min_area, exclude_boxes=()):
+def detect_torpedo(mask, cfg, min_area, exclude_boxes=(), hsv=None):
     """Return (bbox, confidence, has_hole) of the torpedo board, or None."""
     contours, hierarchy = _find_contours(mask, cv2.RETR_CCOMP)
     if hierarchy is None:
@@ -345,6 +345,13 @@ def detect_torpedo(mask, cfg, min_area, exclude_boxes=()):
         solidity = area / max(float(cv2.contourArea(cv2.convexHull(contour))), 1.0)
         if extent < float(cfg['min_extent']) or solidity < float(cfg['min_solidity']):
             continue
+        if hsv is not None and float(cfg.get('min_mean_saturation', 0)) > 0:
+            filled = np.zeros((h, w), dtype=np.uint8)
+            cv2.drawContours(filled, [contour - np.array([[x, y]])], -1, 255, -1)
+            ink = cv2.bitwise_and(mask[y:y + h, x:x + w], filled)
+            if cv2.mean(hsv[y:y + h, x:x + w, 1], mask=ink)[0] < float(
+                    cfg['min_mean_saturation']):
+                continue                 # dull red: clothes, brick, wood
         hole_area, child = 0.0, hierarchy[idx][2]
         while child != -1:
             hole_area += float(cv2.contourArea(contours[child]))
@@ -368,18 +375,27 @@ class DetectionTracker:
     Centre, size, range and angle are smoothed with a moving average.
     """
 
-    def __init__(self, window=3, min_hits=2, smoothing=0.4):
-        """Store the settings."""
+    def __init__(self, window=3, min_hits=2, smoothing=0.4, max_jump_fraction=0.0):
+        """Store the settings.
+
+        ``max_jump_fraction``: if a class jumps further than this share of the
+        image diagonal from where it was last seen, it is treated as a new,
+        unconfirmed object (stops two different false blobs taking turns
+        from passing the 2-of-3 test). 0 = no check.
+        """
         self.window = int(window)
         self.min_hits = int(min_hits)
         self.alpha = float(smoothing)
+        self.max_jump_fraction = float(max_jump_fraction)
         self._hits = {}
         self._last = {}
+        self._pos = {}
 
     def reset(self):
         """Forget all tracks."""
         self._hits.clear()
         self._last.clear()
+        self._pos.clear()
 
     def _blend(self, old, new):
         a = self.alpha
@@ -395,9 +411,15 @@ class DetectionTracker:
         bbox = (int(round(u - w / 2)), int(round(v - h / 2)), int(round(w)), int(round(h)))
         return new.replace(center=(u, v), bbox=bbox, range_m=range_m, angle_rad=angle)
 
-    def update(self, detections):
-        """Feed one frame of detections; return the ones that are confirmed."""
+    def update(self, detections, frame_size=None):
+        """Feed one frame of detections; return the ones that are confirmed.
+
+        ``frame_size`` is (width, height), needed for the jump check.
+        """
         seen = {d.class_name: d for d in detections}
+        limit = 0.0
+        if frame_size and self.max_jump_fraction > 0:
+            limit = self.max_jump_fraction * math.hypot(*frame_size)
         confirmed = []
         for name in list(self._hits) + [n for n in seen if n not in self._hits]:
             hits = self._hits.setdefault(name, deque(maxlen=self.window))
@@ -407,8 +429,16 @@ class DetectionTracker:
                 self._last.pop(name, None)
                 if not any(hits):
                     del self._hits[name]
+                    self._pos.pop(name, None)
                 continue
             old = self._last.get(name)
+            last_pos = self._pos.get(name)
+            if limit and last_pos is not None and math.hypot(
+                    det.center[0] - last_pos[0], det.center[1] - last_pos[1]) > limit:
+                hits.clear()                     # somewhere else: start again
+                hits.append(True)
+                old = None
+            self._pos[name] = det.center
             smoothed = det if old is None or self.alpha <= 0 else self._blend(old, det)
             self._last[name] = smoothed
             if sum(hits) >= self.min_hits:
@@ -425,7 +455,8 @@ class ClassicalDetector:
         self.cfg = validate_config(deep_merge(DEFAULT_CONFIG, cfg or {}))
         tracking = self.cfg['tracking']
         self.tracker = DetectionTracker(tracking['window'], tracking['min_hits'],
-                                        tracking['smoothing'])
+                                        tracking['smoothing'],
+                                        tracking.get('max_jump_fraction', 0.0))
         self.target_buoy_color = str(self.cfg['buoy']['target_color']).strip().lower()
         self.target_marker = str(self.cfg['bin']['target_marker'] or '').strip().upper()
 
@@ -460,7 +491,8 @@ class ClassicalDetector:
 
     def process(self, frame):
         """Detect on one frame and pass the result through the tracker."""
-        return self.tracker.update(self.detect(frame))
+        height, width = frame.shape[:2]
+        return self.tracker.update(self.detect(frame), (width, height))
 
     def detect(self, frame):
         """Detect on one frame without any tracking."""
@@ -517,7 +549,7 @@ class ClassicalDetector:
         # 4. torpedo board
         if cfg['torpedo']['enabled']:
             torpedo = detect_torpedo(mask_for(cfg['torpedo']['colors']), cfg['torpedo'],
-                                     min_area, bin_boxes)
+                                     min_area, bin_boxes, hsv)
             if torpedo is not None:
                 bbox, confidence, has_hole = torpedo
                 add(names['torpedo'], bbox, confidence, float(cfg['torpedo']['real_width_m']),
